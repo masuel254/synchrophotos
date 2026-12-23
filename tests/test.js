@@ -90,6 +90,18 @@ test('même photo de l\'iPhone et de Google : une seule affichée, la meilleure,
   A.equal((await envoyer(mk('reduit/W4.JPG'), 'W4.JPG')).j.deja, w4.id); await api('POST', 'photos', { ids: [w1.id], action: 'corbeille' }); A.equal(compte(), 8); A.equal(nb(await tout(), 1).length, 1); await api('POST', 'photos', { ids: [w1.id], action: 'restaurer' }); A.equal(compte(), 10); await verif();
   await api('POST', 'photos', { ids: [w1.id], action: 'separer' }); A.equal(nb(await tout(), 1).length, 2);
 });
+test('grande photo HEIC en carreaux : assemblée comme l\'original, avec peu de mémoire', async () => {
+  const { reduire } = require('../serveur/image'), { empreinte, ecart } = require('../serveur/versions'), heic = require('../serveur/heic'), f = path.join(__dirname, 'mosaique.heic'), o = path.join(D, 'mosaique.jpg'), ref = path.join(D, 'mosaique.png');
+  A.deepEqual(heic.dimensions(f), [1400, 1000]); await heic.reduire(f, path.join(D, 'mosaique.ppm'), 700); A.match(fs.readFileSync(path.join(D, 'mosaique.ppm')).subarray(0, 12).toString('latin1'), /^P6\s700 500\s/); A.equal(await reduire(f, o, 1600, '1600x1600>', '[Q=90,strip]'), true); sh('vipsthumbnail', f, '-s', '1400', '-o', ref); const e = ecart(await empreinte(o, 'p', path.join(D, 'e1')), await empreinte(ref, 'p', path.join(D, 'e2'))); A.ok(e.moyen < 1.5 && e.pire < 4, JSON.stringify(e));
+  const j = photo('tournee.jpg', 'red-green'); sh('exiftool', '-q', '-overwrite_original', '-n', '-Orientation=6', j); sh('heif-enc', '-q', '70', '-o', path.join(D, 'tournee.heic'), j); await heic.reduire(path.join(D, 'tournee.heic'), path.join(D, 'tournee.ppm'), 5000); A.match(fs.readFileSync(path.join(D, 'tournee.ppm')).subarray(0, 12).toString('latin1'), /^P6\s600 900\s/);
+  fs.writeFileSync(path.join(D, 'coupee.heic'), fs.readFileSync(f).subarray(0, 9000)); await A.rejects(heic.reduire(path.join(D, 'coupee.heic'), path.join(D, 'coupee.ppm'), 700));
+});
+test('raccourci : une photo différente n\'est jamais sautée', async () => {
+  const q = async (m, x, b) => { const r = await fetch(B + 'api/raccourci?' + x, { method: m, body: b, headers: { 'x-cle': cle, 'content-type': 'image/jpeg' } }); return m === 'GET' ? r.text() : r.json(); }, d = (h) => '&date=2026-12-10T' + h + '%2B01:00', f = fs.readFileSync(photo('q1.jpg', 'red-white')), g = fs.readFileSync(photo('q2.jpg', 'blue-white'));
+  await q('POST', 'nom=IMG_7001' + d('10:00:00'), f); A.equal(await q('GET', 'nom=IMG_7001' + d('10:00:00')), 'deja'); A.equal(await q('GET', 'nom=IMG_7001' + d('10:00:30')), 'envoyer'); A.equal((await q('POST', 'nom=IMG_7001' + d('10:00:30'), g)).nouveau, true);
+  await q('POST', 'nom=image' + d('11:00:00'), fs.readFileSync(photo('q3.jpg', 'red-black'))); A.equal(await q('GET', 'nom=image' + d('11:00:00')), 'envoyer', 'nom sans numéro : on renvoie, le contenu tranche');
+  const e = fs.readFileSync(photo('q4.jpg', 'green-black', ['-DateTimeOriginal=2026:12:10 04:00:00'])); await q('POST', 'nom=IMG_7002' + d('12:00:00'), e); A.equal(await q('GET', 'nom=IMG_7002' + d('12:00:00')), 'deja', 'autre fuseau horaire');
+});
 test('comparaison avec un ancien dossier : lecture seule, au doute on garde', async () => {
   const V = path.join(D, 'Photos'), met = (d, n, f) => { fs.mkdirSync(path.join(V, d), { recursive: true }); fs.copyFileSync(f, path.join(V, d, n)); }, X = (d) => ['-DateTimeOriginal=' + d], a = '2009 - Sortie', b = '2010-08 - Mer';
   const o1 = photo('V1.JPG', 'red-blue', X('2009:05:01 10:00:00')), o2 = photo('V2.JPG', 'green-blue', X('2009:05:01 10:01:00')), o3 = photo('V3.JPG', 'red-green', X('2009:05:01 10:02:00')), o4 = photo('V4.JPG', 'gold-navy', X('2010:08:01 10:00:00')), o5 = photo('V5.JPG', 'pink-tan');

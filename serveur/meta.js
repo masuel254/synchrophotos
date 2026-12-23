@@ -1,7 +1,7 @@
 // Lecture de la date et de la position d'une photo (EXIF de JPEG, HEIC, DNG…) ou d'une vidéo (ffprobe).
 // Les dates sont gardées en « heure de l'endroit où la photo a été prise », codée comme si c'était de l'UTC.
 'use strict';
-const fs = require('fs'), { execFile } = require('child_process');
+const fs = require('fs'), { execFile } = require('child_process'), heic = require('./heic');
 
 const IMG = /\.(jpe?g|heic|heif|png|gif|webp|avif|dng|tiff?|bmp)$/i;
 const VID = /\.(mov|mp4|m4v|3gp|avi|mkv|webm|mts|m2ts|mpe?g|wmv)$/i;
@@ -106,5 +106,5 @@ function dimJpeg(f) {
     }
   } finally { fs.closeSync(fd); } return null;
 }
-function dimensions(f) { try { const d = dimJpeg(f); if (d) return Promise.resolve(d); } catch (e) { return Promise.resolve(null); } return new Promise((ok) => execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', f], { timeout: 30000 }, (e, out) => { const m = /^(\d+),(\d+)/.exec(out || ''); if (m && !/\.(heic|heif|avif)$/i.test(f)) return ok([+m[1], +m[2]]); execFile('vipsheader', ['-a', f], { timeout: 30000 }, (x, t) => { const w = /^width: (\d+)/m.exec(t || ''), h = /^height: (\d+)/m.exec(t || ''); ok(w && h ? [+w[1], +h[1]] : null); }); })); }
+function dimensions(f) { if (/\.(heic|heif)$/i.test(f)) { try { return Promise.resolve(heic.dimensions(f)); } catch (e) { /* autre genre : outil ordinaire */ } } try { const d = dimJpeg(f); if (d) return Promise.resolve(d); } catch (e) { return Promise.resolve(null); } return new Promise((ok) => execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', f], { timeout: 30000 }, (e, out) => { const m = /^(\d+),(\d+)/.exec(out || ''); if (m && !/\.(heic|heif|avif)$/i.test(f)) return ok([+m[1], +m[2]]); execFile('vipsheader', ['-a', f], { timeout: 30000 }, (x, t) => { const w = /^width: (\d+)/m.exec(t || ''), h = /^height: (\d+)/m.exec(t || ''); ok(w && h ? [+w[1], +h[1]] : null); }); })); }
 module.exports = { lire, type, murale, dateNom, tiff, dimensions };

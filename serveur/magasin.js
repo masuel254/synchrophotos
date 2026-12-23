@@ -8,7 +8,7 @@ class Magasin {
   constructor(racine) {
     this.racine = racine; this.prive = path.join(racine, '.synchro');
     this.tmp = path.join(this.prive, 'tmp'); this.mini = path.join(this.prive, 'mini'); this.fichier = path.join(this.prive, 'catalogue.jsonl');
-    this.items = new Map(); this.albums = new Map(); this.rev = 0; this.noms = new Map(); this.verrou = Promise.resolve();
+    this.items = new Map(); this.albums = new Map(); this.rev = 0; this.fond = 0; this.noms = new Map(); this.verrou = Promise.resolve();
     [this.prive, this.tmp, this.mini, path.join(racine, 'Photos'), path.join(racine, 'Corbeille')].forEach((d) => fs.mkdirSync(d, { recursive: true }));
     this.charger(); this.versions = new Versions(this);
   }
@@ -37,8 +37,8 @@ class Magasin {
   }
   indexer(i) { for (const n of [i.n, i.tn]) { if (!n) continue; const k = Magasin.cle(n), l = this.noms.get(k); if (!l) this.noms.set(k, [i.id]); else if (!l.includes(i.id)) l.push(i.id); } }
   static cle(n) { return String(n).normalize('NFC').toLowerCase().replace(/\.[a-z0-9]{2,5}$/, ''); }
-  ecrire(objs) { // objets déjà modifiés : nouvelle révision, puis écriture en une fois
-    if (!objs.length) return;
+  ecrire(objs, vignette) { // objets déjà modifiés : nouvelle révision, puis écriture en une fois
+    if (!objs.length) return; if (!vignette) this.fond++; // « fond » : change quand le contenu change, pas pour une vignette
     let s = ''; objs.forEach((o) => { o.r = ++this.rev; s += JSON.stringify(o.ids !== undefined || o.album ? { alb: o } : o) + '\n'; });
     fs.appendFileSync(this.fichier, s);
   }
@@ -53,9 +53,15 @@ class Magasin {
   miniature(id, t) { return path.join(this.mini, id.slice(0, 2), id + '-' + t + '.jpg'); }
   libre() { const s = fs.statfsSync(this.racine); return s.bavail * s.bsize; }
 
-  // déjà sauvegardée ? même nom, et même taille ou même minute
-  connue(nom, { taille, t } = {}) {
-    return (this.noms.get(Magasin.cle(nom)) || []).map((id) => this.items.get(id)).find((i) => i && ((taille && i.s === taille) || (t && Math.abs(i.t - t) < 61000))) || null;
+  // Le raccourci demande : « cette photo est-elle déjà là ? » Répondre oui à tort la ferait perdre ; répondre non à tort ne coûte qu'un envoi de trop,
+  // reconnu ensuite à son contenu. Donc oui seulement si le raccourci l'a déjà envoyée (même nom, même date), ou si un nom numéroté a la même seconde.
+  dejaRaccourci(nom, t, precise) {
+    const k = Magasin.cle(nom); if (!/\d{4}|[0-9a-f]{8}-/.test(k) || !t) return null; const l = (this.noms.get(k) || []).map((id) => this.items.get(id)).filter(Boolean);
+    return l.find((i) => (i.rk || []).includes(t)) || l.find((i) => !i.dn && Math.abs(i.t - t) <= (precise ? 1000 : 59000)) || null;
+  }
+  // déjà sauvegardée ? même nom et même taille
+  connue(nom, { taille } = {}) {
+    return (this.noms.get(Magasin.cle(nom)) || []).map((id) => this.items.get(id)).find((i) => i && taille && i.s === taille) || null;
   }
   // Rend « item » (la photo affichée), « propre » (la fiche de ce fichier précis, parfois une version cachée) et « nouveau ».
   // Range un fichier déjà copié dans .synchro/tmp. « q » : provenance ; « sup » : ce que l'on sait déjà (export Google).
@@ -71,6 +77,7 @@ class Magasin {
       if (i.x && sup.restaurer) { this.sortir(i); ch = true; }
       if (i.la === undefined && sup.la !== undefined) { this.lieu(i, sup.la, sup.lo); ch = true; }
       if (i.dn && sup.t) { i.t = sup.t; delete i.dn; ch = true; }
+      if (sup.rk && !(i.rk || []).includes(sup.rk)) { i.rk = [...(i.rk || []), sup.rk].slice(-5); if (Magasin.cle(nom) !== Magasin.cle(i.n) && !i.tn) { i.tn = nom; this.indexer(i); } ch = true; }
       if (i.lv && !sup.lv) { delete i.lv; ch = true; }
       const pr = this.versions.principale(i), e = ch ? [i] : []; if (pr !== i) { if (this.versions.completer(pr, i)) e.push(pr); }
       if (sup.restaurer) [pr, ...this.versions.autres(pr)].forEach((x) => { if (x.x) { this.sortir(x); if (!e.includes(x)) e.push(x); } });
@@ -82,6 +89,7 @@ class Magasin {
     it.t = t; if (m.d) it.d = m.d; if (m.ap) it.ap = m.ap;
     const g = m.la !== undefined ? m : sup; if (g.la !== undefined) this.lieu(it, g.la, g.lo);
     if (sup.titre && Magasin.cle(sup.titre) !== Magasin.cle(nom)) it.tn = String(sup.titre).slice(0, 200);
+    if (sup.rk) it.rk = [sup.rk];
     if (sup.ds) it.ds = String(sup.ds).slice(0, 2000); if (sup.f) it.f = 1; if (sup.lv) it.lv = 1;
     const d = new Date(t), an = String(d.getUTCFullYear()), mo = an + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
     it.p = await this.placer(tmp, path.join('Photos', an, mo), nom, s, h);

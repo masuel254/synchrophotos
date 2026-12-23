@@ -58,7 +58,7 @@ class Comparer {
   // Le calcul se fait à part : la page reçoit tout de suite le dernier résultat connu.
   rapport() {
     if (!this.present()) return { present: false };
-    const k = this.mag.rev + '|' + this.etat.fini;
+    const k = this.mag.fond + '|' + this.etat.fini;
     if (this.vus && !this.actif && !this.calcul && k !== this.cleR && (!this.quand || !this.dossiers.length || Date.now() - this.quand > 20000)) { this.calcul = true; this.calculer().then((d) => { this.dossiers = d; this.cleR = k; this.quand = Date.now(); }).catch((e) => console.error('Comparaison :', e)).finally(() => { this.calcul = false; }); }
     return { present: true, actif: this.actif, calcul: this.calcul || (!!this.vus && k !== this.cleR), fait: this.etat.fait, total: this.etat.total, fini: this.etat.fini, message: this.etat.message, dossiers: this.dossiers };
   }

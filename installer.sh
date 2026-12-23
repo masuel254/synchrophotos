@@ -59,6 +59,7 @@ CPUQuota=80%
 MemoryHigh=320M
 MemoryMax=400M
 OOMScoreAdjust=800
+OOMPolicy=continue
 TasksMax=80
 NoNewPrivileges=yes
 PrivateTmp=yes

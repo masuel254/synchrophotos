@@ -2,15 +2,15 @@
 // On garde les deux fichiers, mais une seule s'affiche : la meilleure. L'autre porte « vd » (version de) : l'identifiant de la photo affichée.
 // Il faut tout à la fois : même nom, même seconde de prise de vue, mêmes proportions ET même image. Au moindre doute, les deux s'affichent.
 'use strict';
-const { execFile } = require('child_process'), fs = require('fs'), path = require('path'), meta = require('./meta');
-const C = 96, lance = (c, a, o) => new Promise((ok) => execFile('nice', ['-n', '19', c, ...a], Object.assign({ timeout: 60000, maxBuffer: 1 << 20 }, o), (e, out) => ok(e ? null : out)));
+const fs = require('fs'), path = require('path'), meta = require('./meta'), { lancer, reduire } = require('./image');
+const C = 96;
 
 // l'image réduite à 96 x 96 points de couleur, droite et en couleurs ordinaires
 async function empreinte(f, k, tmp) {
   let src = f; const t = tmp + '.ppm';
   try {
-    if (k === 'p') { if (await lance('vipsthumbnail', [f, '-s', C + 'x' + C + '!', '-e', 'srgb', '-o', t]) === null || !fs.existsSync(t)) return null; src = t; }
-    const b = await lance('ffmpeg', ['-nostdin', '-v', 'error', '-threads', '1', '-i', src, '-frames:v', '1', '-vf', `scale=${C}:${C}:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { encoding: 'buffer' });
+    if (k === 'p') { if (!await reduire(f, t, 1600, C + 'x' + C + '!')) return null; src = t; }
+    const b = await lancer('ffmpeg', ['-nostdin', '-v', 'error', '-threads', '1', '-i', src, '-frames:v', '1', '-vf', `scale=${C}:${C}:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { encoding: 'buffer' });
     return b && b.length === C * C * 3 ? b : null;
   } finally { fs.rmSync(t, { force: true }); }
 }

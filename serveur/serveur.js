@@ -86,7 +86,7 @@ async function api(req, res, u, p) {
     if (!egal(sha(req.headers['x-cle'] || u.searchParams.get('cle') || ''), sha(R.cle))) { rate(ip); throw new Refus(401, 'clé refusée'); }
     const nom = path.basename(String(req.headers['x-nom'] ? decodeURIComponent(req.headers['x-nom']) : u.searchParams.get('nom') || '')), t = dateIso(u.searchParams.get('date'));
     if (M === 'GET') { // « deja » ou « envoyer », en texte simple pour le raccourci
-      const i = nom && mag.connue(nom, { t }); res.writeHead(200, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, SUR)); return res.end(i ? 'deja' : 'envoyer'); }
+      const i = nom && mag.dejaRaccourci(nom, t, /\d\d:\d\d:\d\d/.test(u.searchParams.get('date') || '')); res.writeHead(200, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, SUR)); return res.end(i ? 'deja' : 'envoyer'); }
     if (M !== 'POST') throw new Refus(405, 'non');
     place(+req.headers['content-length'] || 0);
     const tmp = path.join(mag.tmp, 'rac-' + alea(9)), ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase(); let n;
@@ -94,7 +94,7 @@ async function api(req, res, u, p) {
     if (req.headers['content-length'] && n !== +req.headers['content-length']) { fs.rmSync(tmp, { force: true }); throw new Refus(400, 'envoi coupé'); }
     const ext = Object.entries({ '.heic': 'image/heic', '.jpg': 'image/jpeg', '.png': 'image/png', '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.gif': 'image/gif' }).find((x) => x[1] === ct);
     const vrai = signature(tmp) || (ext && ext[0]) || ''; let f = nom || 'photo'; if (!meta.type(f)) f += vrai || '.jpg';
-    const r = await mag.ranger(tmp, f, { q: 'raccourci', t }); if (!r.item.m) minis.demander(r.item.id); derniere('raccourci', r.nouveau); return oui({ nouveau: r.nouveau });
+    const r = await mag.ranger(tmp, f, { q: 'raccourci', t, rk: t || undefined }); if (!r.item.m) minis.demander(r.item.id); derniere('raccourci', r.nouveau); return oui({ nouveau: r.nouveau });
   }
   if (M !== 'GET' && M !== 'HEAD' && req.headers['x-sp'] !== '1') throw new Refus(403, 'demande refusée'); // aucune autre page web ne peut agir à notre place
 
@@ -154,9 +154,10 @@ async function api(req, res, u, p) {
   }
   if (p === 'comparer' && M === 'GET') return oui(comp.rapport());
   if (p === 'comparer' && M === 'POST') { comp.demander(await lireJson(req)); return oui(comp.rapport()); } // lecture seule : aucune action ne touche l'ancien dossier
+  if (p === 'minis' && M === 'POST') { const o = await lireJson(req), ids = (Array.isArray(o.ids) ? o.ids : []).slice(0, 100).map(String); minis.devant(ids); return oui({ items: ids.map((x) => mag.items.get(x)).filter((i) => i && !i.z && !i.vd && i.m).map(vue) }); } // vignettes attendues à l'écran
   if (p === 'import' && M === 'GET') return oui(imp.resume());
   if (p === 'import' && M === 'POST') { const o = await lireJson(req); if (o.supprimer) imp.supprimer(String(o.supprimer)); else imp.demander(o); return oui(imp.resume()); }
-  if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) continue; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif ? 1 : 0), dernier: R.dernier || {}, cle: R.cle, version: VERSION }); }
+  if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0, x = 0, vd = 0, ill = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) { vd++; continue; } if (i.x) { x++; continue; } if (i.m === 2) ill++; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ corbeille: x, versions: vd, illisibles: ill, photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif ? 1 : 0), dernier: R.dernier || {}, cle: R.cle, version: VERSION }); }
   if (p === 'cle' && M === 'POST') { R.cle = alea(24); sauverR(); return oui({ cle: R.cle }); }
   throw new Refus(404, 'inconnu');
 }
