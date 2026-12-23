@@ -3,10 +3,8 @@
 // Au moindre doute, une photo est comptée comme absente : mieux vaut en garder une de trop.
 'use strict';
 const fs = require('fs'), fsp = require('fs/promises'), path = require('path');
-const { Magasin, hacher } = require('./magasin'), meta = require('./meta');
+const { Magasin, hacher, nu } = require('./magasin'), meta = require('./meta');
 const IGNORE = /^(\.|@|#|~\$|thumbs\.db$|desktop\.ini$|picasa\.ini$|zbthumbnail\.info$)/i, dors = (n) => new Promise((r) => setTimeout(r, n));
-
-const nu = (s) => s.normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, ''); // « 2010/08 Mer » et « 2010-08 - Mer » : même nom
 
 class Comparer {
   constructor(mag, dossier) {
@@ -77,4 +75,4 @@ class Comparer {
     }).sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
   }
 }
-module.exports = { Comparer };
+module.exports = { Comparer, IGNORE, nu };

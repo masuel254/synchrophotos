@@ -2,13 +2,15 @@
 // Caddy fait le HTTPS devant. Rien n'est lisible sans mot de passe, sauf l'appli elle-même (vide).
 'use strict';
 const http = require('http'), fs = require('fs'), fsp = require('fs/promises'), path = require('path'), crypto = require('crypto'), zlib = require('zlib');
-const { Magasin } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), { Comparer } = require('./comparer'), { Suivi } = require('./suivi'), { Maj, CALME } = require('./maj'), meta = require('./meta');
+const { Magasin } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), { Comparer } = require('./comparer'), { Reprise } = require('./reprise'), { Suivi } = require('./suivi'), { Maj, CALME } = require('./maj'), meta = require('./meta');
 
 const RACINE = process.env.SP_DOSSIER, PORT = +process.env.SP_PORT || 8091, BASE = (process.env.SP_BASE || '/photos').replace(/\/$/, ''), RESERVE = (+process.env.SP_RESERVE_GO || 50) * 1e9;
 const ADRESSE = process.env.SP_ADRESSE || '', APPLI = [path.join(__dirname, '..', 'appli'), path.join(__dirname, '..', 'docs')].find((d) => fs.existsSync(d)) || '', MAX = 60e9;
 if (!RACINE || !fs.existsSync(path.join(RACINE, '.synchro', 'disque'))) { console.error('Disque de la Freebox absent : on attend.'); process.exit(1); } // jamais d'écriture à côté du disque
 const ORIGINE = process.env.SP_ORIGINE || '', LIEN = process.env.SP_LIEN || ''; // l'appli publiée sur GitHub : seule autre page autorisée à parler à ce serveur
 const mag = new Magasin(RACINE), minis = new Minis(mag), imp = new Takeout(mag, minis, { reserve: RESERVE }), comp = new Comparer(mag, path.join(path.dirname(path.resolve(RACINE)), 'Photos')), suivi = new Suivi(mag.prive);
+const rep = new Reprise(mag, minis, comp, { reserve: RESERVE, occupe: () => suivi.repos() < 60e3 || imp.actif || comp.actif });
+imp.ancien = (nom) => { const a = mag.albumNomme(nom); return a && [...rep.albums.values()].includes(a.id) ? a : null; };
 
 // ---------- Réglages et mot de passe ----------
 const REGF = path.join(mag.prive, 'reglages.json'); let R = {}; try { R = JSON.parse(fs.readFileSync(REGF, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
@@ -163,6 +165,8 @@ async function api(req, res, u, p) {
   }
   if (p === 'comparer' && M === 'GET') return oui(comp.rapport());
   if (p === 'comparer' && M === 'POST') { comp.demander(await lireJson(req)); return oui(comp.rapport()); } // lecture seule : aucune action ne touche l'ancien dossier
+  if (p === 'reprise' && M === 'GET') return oui(rep.resume());
+  if (p === 'reprise' && M === 'POST') { rep.demander(await lireJson(req)); return oui(rep.resume()); } // copie seulement : l'ancien dossier reste tel quel
   if (p === 'minis' && M === 'POST') { const o = await lireJson(req), ids = (Array.isArray(o.ids) ? o.ids : []).slice(0, 100).map(String); minis.devant(ids); return oui({ items: ids.map((x) => mag.items.get(x)).filter((i) => i && !i.z && !i.vd && i.m).map(vue) }); } // vignettes attendues à l'écran
   if (p === 'import' && M === 'GET') return oui(imp.resume());
   if (p === 'import' && M === 'POST') { const o = await lireJson(req); if (o.supprimer) imp.supprimer(String(o.supprimer)); else imp.demander(o); return oui(imp.resume()); }
@@ -208,5 +212,5 @@ const serveur = http.createServer(async (req, res) => {
 });
 serveur.requestTimeout = 0; serveur.headersTimeout = 60000; serveur.keepAliveTimeout = 65000;
 serveur.listen(PORT, '127.0.0.1', () => { console.log('SynchroPhotos ' + VERSION + ' : ' + mag.items.size + ' éléments, port ' + PORT); menage(); setTimeout(() => minis.manquantes(), 5000); });
-setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setInterval(() => maj.tic(), 10e3); setTimeout(() => imp.tic(), 10e3);
+setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setInterval(() => rep.tic(), 60e3); setTimeout(() => rep.tic(), 15e3); setInterval(() => maj.tic(), 10e3); setTimeout(() => imp.tic(), 10e3);
 process.on('SIGTERM', () => { suivi.sauver(); sauverR(); process.exit(0); });

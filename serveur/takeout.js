@@ -125,6 +125,9 @@ class Takeout {
   nom(b, d) { return d.n && path.extname(d.n).toLowerCase() === path.extname(b).toLowerCase() && b.length >= 45 && !RETOUCHE.test(b.replace(/\.[^.]+$/, '')) ? d.n : b; } // nom coupé par Google : on reprend le vrai
   album(dos, titre) { // titre connu, ou nom du dossier en attendant
     let a = this.mag.albums.get(this.albumsDe.get(dos));
+    // un album repris de l'ancien dossier porte déjà ce nom : on le complète au lieu d'en montrer deux
+    const m = titre && (!this.albumsDe.has(dos) || (a && a.auto)) && this.ancien ? this.ancien(titre) : null;
+    if (m && m !== a) { if (a) { m.ids = [...new Set([...m.ids, ...a.ids])]; a.ids = []; a.z = 1; } this.mag.ecrire(a ? [m, a] : [m]); this.noter([{ k: 'a', d: dos, a: m.id }]); return m; }
     if (!a && !this.albumsDe.has(dos)) { a = this.mag.album(titre || dos); a.auto = titre ? 0 : 1; this.mag.ecrire([a]); this.noter([{ k: 'a', d: dos, a: a.id }]); } else if (a && a.auto && titre) { a.nom = titre.slice(0, 100); a.auto = 0; this.mag.ecrire([a]); }
     return a;
   }

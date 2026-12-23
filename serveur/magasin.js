@@ -4,6 +4,8 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const meta = require('./meta'), lieux = require('./lieux'), { Versions } = require('./versions');
 
+const nu = (s) => String(s).normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, ''); // « 2010/08 Mer » et « 2010-08 - Mer » : même nom
+
 class Magasin {
   constructor(racine) {
     this.racine = racine; this.prive = path.join(racine, '.synchro');
@@ -89,7 +91,7 @@ class Magasin {
       return { item: pr, propre: i, nouveau: false };
     }
     const m = await meta.lire(tmp, nom), it = { id, n: nom, k, s, q: sup.q || 'appli' };
-    let t = m.t || sup.t || meta.dateNom(nom); if (!t) { t = sup.tf || meta.murale(Date.now()); it.dn = 1; } // date incertaine
+    const da = sup.dater && sup.dater(m); let t = da ? da.t : m.t || sup.t || meta.dateNom(nom); if (da && da.dn) it.dn = 1; if (!t) { t = sup.tf || meta.murale(Date.now()); it.dn = 1; } // date incertaine
     it.t = t; if (m.d) it.d = m.d; if (m.ap) it.ap = m.ap;
     const g = m.la !== undefined ? m : sup; if (g.la !== undefined) this.lieu(it, g.la, g.lo);
     if (sup.titre && Magasin.cle(sup.titre) !== Magasin.cle(nom)) it.tn = String(sup.titre).slice(0, 200);
@@ -128,7 +130,8 @@ class Magasin {
     fs.rmSync(this.chemin(i), { force: true }); ['s', 'm'].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true }));
     i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv'].forEach((k) => delete i[k]);
   }
+  albumNomme(nom) { const k = nu(nom); if (k.length < 3) return null; for (const a of this.albums.values()) if (!a.z && nu(a.nom) === k) return a; return null; }
   album(nom) { const a = { album: 1, id: 'a' + crypto.randomBytes(6).toString('hex'), nom: String(nom).trim().slice(0, 100) || 'Sans titre', ids: [], cree: Date.now() }; this.albums.set(a.id, a); return a; }
 }
 function hacher(f) { return new Promise((ok, ko) => { const h = crypto.createHash('sha256'); fs.createReadStream(f, { highWaterMark: 1 << 18 }).on('data', (b) => h.update(b)).on('error', ko).on('end', () => ok(h.digest('hex'))); }); }
-module.exports = { Magasin, hacher };
+module.exports = { Magasin, hacher, nu };
