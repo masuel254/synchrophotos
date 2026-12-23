@@ -1,0 +1,97 @@
+#!/bin/bash
+# SynchroPhotos : installation et mise à jour dans la machine virtuelle de la Freebox.
+# Lancé en tâche de fond par la mise à jour du relais. Rien à taper. On peut le relancer sans risque.
+# Règle : ne jamais gêner les caméras. Au moindre doute, on remet tout comme avant et on s'arrête.
+set -u
+Z="${SP_ESSAI:-}"                       # racine de remplacement, seulement pour les essais
+SRC="${SP_SOURCE:-https://codeload.github.com/masuel254/synchrophotos/tar.gz/refs/heads/main}"
+VER="${SP_VERSION:-https://raw.githubusercontent.com/masuel254/synchrophotos/main/docs/version.json}"
+OPT=$Z/opt/synchrophotos; ENVR=$Z/etc/relais/relais.env; CADDY=$Z/etc/caddy/Caddyfile; UNIT=$Z/etc/systemd/system/synchrophotos.service
+PORT=8091; RELAIS=8080
+fin() { echo "SynchroPhotos : $*"; exit 0; }
+getv() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$ENVR" 2>/dev/null | tail -n1; }
+
+REC=$(getv REC_DIR); URL=$(getv PUBLIC_URL)
+[ -n "$REC" ] && [ -n "$URL" ] || fin "réglages du relais introuvables"
+MNT=$(dirname "$REC")
+mountpoint -q "$MNT" || fin "disque de la Freebox absent"   # jamais de photos sur le petit disque de la VM
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+
+NEUVE=$(curl -fsSL --max-time 30 "$VER" | tr -d ' \n'); [ -n "$NEUVE" ] || fin "version illisible"
+ICI=$(tr -d ' \n' < $OPT/appli/version.json 2>/dev/null)
+CHANGE=0
+if [ "$NEUVE" != "$ICI" ]; then
+  # miniatures des photos (JPEG et HEIC de l'iPhone)
+  if ! command -v vipsthumbnail >/dev/null; then
+    [ "$(df -Pm "$Z/" | awk 'NR==2{print $4}')" -gt 1200 ] || fin "pas assez de place dans la machine virtuelle"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o DPkg::Lock::Timeout=300 update -qq && apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends libvips-tools >/dev/null || fin "outil de miniatures non installé, nouvel essai plus tard"
+    apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends libheif-plugin-libde265 >/dev/null 2>&1 || true   # inclus d'office dans Debian 12
+  fi
+  curl -fsSL --max-time 300 "$SRC" -o $T/a.tgz && mkdir $T/x && tar -xzf $T/a.tgz -C $T/x --strip-components=1 --wildcards '*/serveur/*' '*/docs/*' || fin "téléchargement incomplet"
+  N=$T/n; mkdir $N && mv $T/x/serveur $N/serveur && mv $T/x/docs $N/appli || fin "téléchargement incomplet"
+  for f in serveur/serveur.js serveur/lieux.tsv appli/index.html appli/app.js appli/montage.js; do [ -s $N/$f ] || fin "fichier manquant : $f"; done
+  for f in $N/serveur/*.js $N/appli/*.js; do node --check "$f" || fin "fichier invalide : $f"; done
+  rm -rf $OPT.neuf $OPT.avant; mkdir -p "$(dirname $OPT)"; mkdir $OPT.neuf; cp -r $N/serveur $N/appli $OPT.neuf/
+  [ -d $OPT ] && mv $OPT $OPT.avant; mv $OPT.neuf $OPT; CHANGE=1
+fi
+
+D="$MNT/SynchroPhotos"
+mkdir -p "$D/.synchro" && : > "$D/.synchro/.essai" && rm "$D/.synchro/.essai" || fin "impossible d'écrire sur le disque de la Freebox"
+[ -f "$D/.synchro/disque" ] || : > "$D/.synchro/disque"
+
+# Mémoire et processeur plafonnés : si SynchroPhotos dépasse, c'est lui qui s'arrête, pas l'enregistrement des caméras.
+cat > $T/unit <<FIN
+[Unit]
+Description=SynchroPhotos (photos sur le disque de la Freebox)
+After=network-online.target remote-fs.target
+RequiresMountsFor="$MNT"
+[Service]
+Environment=TZ=Europe/Paris SP_PORT=$PORT SP_BASE=/photos SP_RESERVE_GO=50 SP_ADRESSE=$URL SP_ORIGINE=https://masuel254.github.io SP_LIEN=https://masuel254.github.io/synchrophotos/
+Environment="SP_DOSSIER=$D"
+ExecStart=/usr/bin/node --max-old-space-size=160 /opt/synchrophotos/serveur/serveur.js
+Restart=always
+RestartSec=30
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=20
+CPUQuota=80%
+MemoryHigh=320M
+MemoryMax=400M
+OOMScoreAdjust=800
+TasksMax=80
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_CHOWN
+InaccessiblePaths=-/etc/relais
+ReadWritePaths="$D"
+[Install]
+WantedBy=multi-user.target
+FIN
+if ! cmp -s $T/unit $UNIT; then install -m 644 $T/unit $UNIT; systemctl daemon-reload; systemctl enable synchrophotos.service >/dev/null 2>&1; CHANGE=1; fi
+vivant() { for _ in $(seq 1 40); do curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:$PORT/photos/" 2>/dev/null && return 0; sleep "${SP_PAUSE:-3}"; done; return 1; }
+if [ $CHANGE = 1 ]; then
+  systemctl restart synchrophotos.service
+  if ! vivant; then
+    if [ -d $OPT.avant ]; then rm -rf $OPT; mv $OPT.avant $OPT; systemctl restart synchrophotos.service; fin "la nouvelle version ne démarre pas, retour à la précédente"; fi
+    systemctl stop synchrophotos.service; rm -rf $OPT; fin "ne démarre pas, nouvel essai plus tard"
+  fi
+  rm -rf $OPT.avant
+fi
+
+# Adresse https : /photos va à SynchroPhotos, tout le reste au relais comme avant. (Refait si le relais est réinstallé.)
+if ! grep -q SynchroPhotos $CADDY; then
+  [ "$(grep -c "^[[:space:]]*reverse_proxy 127.0.0.1:$RELAIS$" $CADDY)" = 1 ] || fin "réglage https inattendu, je n'y touche pas"
+  cp -p $CADDY $T/caddy
+  awk -v p=$PORT -v r=$RELAIS '$0 ~ "^[[:space:]]*reverse_proxy 127.0.0.1:" r "$" { print "\t# SynchroPhotos\n\t@photos path /photos /photos/*\n\thandle @photos {\n\t\treverse_proxy 127.0.0.1:" p "\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:" r "\n\t}"; next } { print }' $T/caddy > $T/caddy2
+  caddy validate --adapter caddyfile --config $T/caddy2 >/dev/null 2>&1 || fin "réglage https refusé, rien de changé"
+  cat $T/caddy2 > $CADDY
+  if ! systemctl reload caddy || ! curl -fsS --max-time 10 -o /dev/null http://127.0.0.1:$RELAIS/ping; then cat $T/caddy > $CADDY; systemctl reload caddy; fin "https remis comme avant"; fi
+fi
+fin "en marche ($(tr -d '{}"\n' < $OPT/appli/version.json))"

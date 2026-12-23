@@ -1,0 +1,114 @@
+// Le catalogue : une ligne JSON par changement, gardée sur le disque de la Freebox et relue au démarrage.
+// Les photos restent de simples fichiers rangés par année et par mois : lisibles sans cette appli.
+'use strict';
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const meta = require('./meta'), lieux = require('./lieux');
+
+class Magasin {
+  constructor(racine) {
+    this.racine = racine; this.prive = path.join(racine, '.synchro');
+    this.tmp = path.join(this.prive, 'tmp'); this.mini = path.join(this.prive, 'mini'); this.fichier = path.join(this.prive, 'catalogue.jsonl');
+    this.items = new Map(); this.albums = new Map(); this.rev = 0; this.noms = new Map(); this.verrou = Promise.resolve();
+    [this.prive, this.tmp, this.mini, path.join(racine, 'Photos'), path.join(racine, 'Corbeille')].forEach((d) => fs.mkdirSync(d, { recursive: true }));
+    this.charger();
+  }
+  charger() {
+    let t = ''; try { t = fs.readFileSync(this.fichier, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    let lignes = 0;
+    for (let a = 0; a < t.length;) {
+      let b = t.indexOf('\n', a); if (b < 0) b = t.length;
+      const l = t.slice(a, b); a = b + 1; if (!l) continue; lignes++;
+      let o; try { o = JSON.parse(l); } catch (e) { continue; } // dernière ligne coupée par une panne de courant
+      if (o.alb) this.albums.set(o.alb.id, o.alb); else if (o.id) this.items.set(o.id, o);
+      const r = (o.alb || o).r || 0; if (r > this.rev) this.rev = r;
+    }
+    t = null;
+    const utile = this.items.size + this.albums.size;
+    if (lignes > utile * 1.5 + 100) { // réécriture au propre, sans jamais laisser un fichier à moitié écrit
+      const n = this.fichier + '.neuf', fd = fs.openSync(n, 'w');
+      for (const a of this.albums.values()) fs.writeSync(fd, JSON.stringify({ alb: a }) + '\n');
+      let buf = ''; for (const i of this.items.values()) { buf += JSON.stringify(i) + '\n'; if (buf.length > 1 << 20) { fs.writeSync(fd, buf); buf = ''; } }
+      fs.writeSync(fd, buf); fs.fsyncSync(fd); fs.closeSync(fd); fs.renameSync(n, this.fichier);
+    } else if (lignes && fs.statSync(this.fichier).size) { // repartir sur une ligne propre
+      const fd = fs.openSync(this.fichier, 'r'), b = Buffer.alloc(1); fs.readSync(fd, b, 0, 1, fs.fstatSync(fd).size - 1); fs.closeSync(fd);
+      if (b[0] !== 10) fs.appendFileSync(this.fichier, '\n');
+    }
+    for (const i of this.items.values()) this.indexer(i);
+  }
+  indexer(i) { const k = Magasin.cle(i.n); const l = this.noms.get(k); if (!l) this.noms.set(k, [i.id]); else if (!l.includes(i.id)) l.push(i.id); }
+  static cle(n) { return String(n).normalize('NFC').toLowerCase().replace(/\.[a-z0-9]{2,5}$/, ''); }
+  ecrire(objs) { // objets déjà modifiés : nouvelle révision, puis écriture en une fois
+    if (!objs.length) return;
+    let s = ''; objs.forEach((o) => { o.r = ++this.rev; s += JSON.stringify(o.ids !== undefined || o.album ? { alb: o } : o) + '\n'; });
+    fs.appendFileSync(this.fichier, s);
+  }
+  sauvegarder() { // une copie du catalogue par jour, 7 gardées
+    try {
+      if (!fs.existsSync(this.fichier)) return;
+      const c = path.join(this.prive, 'copie-' + new Date().toISOString().slice(0, 10) + '.jsonl'); if (!fs.existsSync(c)) fs.copyFileSync(this.fichier, c);
+      fs.readdirSync(this.prive).filter((n) => /^copie-.*\.jsonl$/.test(n)).sort().slice(0, -7).forEach((n) => fs.unlinkSync(path.join(this.prive, n)));
+    } catch (e) { console.error('Copie du catalogue impossible :', e.message); }
+  }
+  chemin(i) { return path.join(this.racine, i.p); }
+  miniature(id, t) { return path.join(this.mini, id.slice(0, 2), id + '-' + t + '.jpg'); }
+  libre() { const s = fs.statfsSync(this.racine); return s.bavail * s.bsize; }
+
+  // déjà sauvegardée ? même nom, et même taille ou même minute
+  connue(nom, { taille, t } = {}) {
+    return (this.noms.get(Magasin.cle(nom)) || []).map((id) => this.items.get(id)).find((i) => i && ((taille && i.s === taille) || (t && Math.abs(i.t - t) < 61000))) || null;
+  }
+  // Range un fichier déjà copié dans .synchro/tmp. « q » : provenance ; « sup » : ce que l'on sait déjà (export Google).
+  ranger(tmp, nom, sup) { const p = this.verrou.then(() => this._ranger(tmp, nom, sup || {})); this.verrou = p.catch(() => {}); return p; }
+  async _ranger(tmp, nom, sup) {
+    nom = path.basename(String(nom).normalize('NFC').replace(/\\/g, '/')).replace(/[\x00-\x1f<>:"|?*]/g, '_').replace(/^\.+/, '').slice(-120) || 'photo.jpg';
+    const k = meta.type(nom); if (!k) { fs.rmSync(tmp, { force: true }); throw Object.assign(new Error('type de fichier non géré'), { code: 415 }); }
+    const s = fs.statSync(tmp).size; if (!s) { fs.rmSync(tmp, { force: true }); throw Object.assign(new Error('fichier vide'), { code: 400 }); }
+    const h = sup.h || await hacher(tmp), id = h.slice(0, 20);
+    let i = this.items.get(id);
+    if (i && !i.z) { // déjà là
+      fs.rmSync(tmp, { force: true }); let ch = false;
+      if (i.x && sup.restaurer) { this.sortir(i); ch = true; }
+      if (i.la === undefined && sup.la !== undefined) { this.lieu(i, sup.la, sup.lo); ch = true; }
+      if (i.dn && sup.t) { i.t = sup.t; delete i.dn; ch = true; }
+      if (i.lv && !sup.lv) { delete i.lv; ch = true; }
+      if (ch) this.ecrire([i]);
+      return { item: i, nouveau: false };
+    }
+    const m = await meta.lire(tmp, nom), it = { id, n: nom, k, s, q: sup.q || 'appli' };
+    let t = m.t || sup.t || meta.dateNom(nom); if (!t) { t = sup.tf || meta.murale(Date.now()); it.dn = 1; } // date incertaine
+    it.t = t; if (m.d) it.d = m.d; if (m.ap) it.ap = m.ap;
+    const g = m.la !== undefined ? m : sup; if (g.la !== undefined) this.lieu(it, g.la, g.lo);
+    if (sup.ds) it.ds = String(sup.ds).slice(0, 2000); if (sup.f) it.f = 1; if (sup.lv) it.lv = 1;
+    const d = new Date(t), an = String(d.getUTCFullYear()), mo = an + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
+    it.p = await this.placer(tmp, path.join('Photos', an, mo), nom, s, h);
+    this.items.set(id, it); this.indexer(it); this.ecrire([it]);
+    return { item: it, nouveau: true };
+  }
+  lieu(i, la, lo) { i.la = la; i.lo = lo; const l = lieux.chercher(la, lo); if (l) { i.v = l.v; i.c = l.c; } }
+  async placer(tmp, dos, nom, s, h) {
+    fs.mkdirSync(path.join(this.racine, dos), { recursive: true });
+    const e = path.extname(nom), b = nom.slice(0, nom.length - e.length);
+    for (let k = 1; ; k++) {
+      const p = path.join(dos, k === 1 ? nom : b + ' (' + k + ')' + e), f = path.join(this.racine, p);
+      let st = null; try { st = fs.statSync(f); } catch (x) { if (x.code !== 'ENOENT') throw x; }
+      if (!st) { fs.renameSync(tmp, f); return p; }
+      if (h && st.size === s && !this.occupe(p) && await hacher(f) === h) { fs.rmSync(tmp, { force: true }); return p; } // rangée juste avant une coupure
+    }
+  }
+  occupe(p) { for (const i of this.items.values()) if (i.p === p && !i.z) return true; return false; }
+  jeter(i) { if (i.x || i.z) return; const n = path.join('Corbeille', i.id + '-' + path.basename(i.p)); fs.renameSync(this.chemin(i), path.join(this.racine, n)); i.o = i.p; i.p = n; i.x = Date.now(); }
+  sortir(i) {
+    if (!i.x || i.z) return;
+    const dos = path.dirname(i.o), e = path.extname(i.o), b = path.basename(i.o, e); fs.mkdirSync(path.join(this.racine, dos), { recursive: true });
+    let p = i.o; for (let k = 2; fs.existsSync(path.join(this.racine, p)); k++) p = path.join(dos, b + ' (' + k + ')' + e);
+    fs.renameSync(this.chemin(i), path.join(this.racine, p)); i.p = p; delete i.x; delete i.o;
+  }
+  effacer(i) { // seulement depuis la corbeille ; on garde le nom et la date pour ne pas la renvoyer la nuit suivante
+    if (!i.x || i.z) return;
+    fs.rmSync(this.chemin(i), { force: true }); ['s', 'm'].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true }));
+    i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap'].forEach((k) => delete i[k]);
+  }
+  album(nom) { const a = { album: 1, id: 'a' + crypto.randomBytes(6).toString('hex'), nom: String(nom).trim().slice(0, 100) || 'Sans titre', ids: [], cree: Date.now() }; this.albums.set(a.id, a); return a; }
+}
+function hacher(f) { return new Promise((ok, ko) => { const h = crypto.createHash('sha256'); fs.createReadStream(f, { highWaterMark: 1 << 18 }).on('data', (b) => h.update(b)).on('error', ko).on('end', () => ok(h.digest('hex'))); }); }
+module.exports = { Magasin, hacher };

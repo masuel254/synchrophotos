@@ -1,0 +1,10 @@
+// Garde l'appli (pas les photos) pour qu'elle s'ouvre même sans réseau. Toujours la version du serveur quand il répond.
+const C = 'synchrophotos-1', F = ['./', 'app.css', 'app.js', 'montage.js', 'leaflet.js', 'leaflet.css', 'figtree.woff2', 'icone-192.png', 'icone-180.png', 'manifest.webmanifest'];
+self.addEventListener('install', (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(F))); self.skipWaiting(); });
+self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((l) => Promise.all(l.filter((k) => k !== C && k.startsWith('synchrophotos-')).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('fetch', (e) => {
+  const u = new URL(e.request.url), b = new URL(self.registration.scope).pathname;
+  if (e.request.method !== 'GET' || u.origin !== location.origin || !u.pathname.startsWith(b)) return;
+  const p = u.pathname.slice(b.length); if (p.includes('/')) return; // api, miniatures, originaux : jamais ici
+  e.respondWith(fetch(e.request).then((r) => { if (r.ok) { const k = r.clone(); caches.open(C).then((c) => c.put(p === '' ? './' : p, k)); } return r; }).catch(() => caches.match(p === '' ? './' : p).then((r) => r || caches.match('./'))));
+});

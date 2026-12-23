@@ -1,0 +1,190 @@
+// SynchroPhotos : petit serveur installé à la maison, à côté du disque de la Freebox. Aucun module à installer (Node 18 ou plus).
+// Caddy fait le HTTPS devant. Rien n'est lisible sans mot de passe, sauf l'appli elle-même (vide).
+'use strict';
+const http = require('http'), fs = require('fs'), fsp = require('fs/promises'), path = require('path'), crypto = require('crypto'), zlib = require('zlib');
+const { Magasin } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), meta = require('./meta');
+
+const RACINE = process.env.SP_DOSSIER, PORT = +process.env.SP_PORT || 8091, BASE = (process.env.SP_BASE || '/photos').replace(/\/$/, ''), RESERVE = (+process.env.SP_RESERVE_GO || 50) * 1e9;
+const ADRESSE = process.env.SP_ADRESSE || '', APPLI = [path.join(__dirname, '..', 'appli'), path.join(__dirname, '..', 'docs')].find((d) => fs.existsSync(d)) || '', MAX = 60e9;
+if (!RACINE || !fs.existsSync(path.join(RACINE, '.synchro', 'disque'))) { console.error('Disque de la Freebox absent : on attend.'); process.exit(1); } // jamais d'écriture à côté du disque
+const ORIGINE = process.env.SP_ORIGINE || '', LIEN = process.env.SP_LIEN || ''; // l'appli publiée sur GitHub : seule autre page autorisée à parler à ce serveur
+const mag = new Magasin(RACINE), minis = new Minis(mag), imp = new Takeout(mag, minis, { reserve: RESERVE });
+
+// ---------- Réglages et mot de passe ----------
+const REGF = path.join(mag.prive, 'reglages.json'); let R = {}; try { R = JSON.parse(fs.readFileSync(REGF, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+const sauverR = () => { const n = REGF + '.neuf'; fs.writeFileSync(n, JSON.stringify(R), { mode: 0o600 }); fs.renameSync(n, REGF); };
+const alea = (n) => crypto.randomBytes(n).toString('base64url'), sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+const egal = (a, b) => { a = Buffer.from(String(a)); b = Buffer.from(String(b)); return a.length === b.length && crypto.timingSafeEqual(a, b); };
+const scrypt = (m, s) => new Promise((ok, ko) => crypto.scrypt(String(m).normalize('NFKC'), s, 32, { N: 16384, r: 8, p: 1 }, (e, k) => (e ? ko(e) : ok(k.toString('hex')))));
+const NOTE = path.join(RACINE, 'OUVRIR SYNCHROPHOTOS.txt'), OUBLI = ['oubli', 'oubli.txt'].map((n) => path.join(RACINE, n));
+function preparer() { // premier démarrage, ou mot de passe oublié : un code est posé sur le disque, que seul le propriétaire peut lire
+  if (OUBLI.some((f) => fs.existsSync(f))) { [...OUBLI, NOTE].forEach((f) => fs.rmSync(f, { force: true })); delete R.mdp; R.sessions = {}; delete R.code; }
+  if (R.mdp) return;
+  if (!R.code) { R.code = String(crypto.randomInt(1e7, 1e8)); sauverR(); }
+  if (!fs.existsSync(NOTE)) fs.writeFileSync(NOTE, 'SynchroPhotos est installée.\r\n\r\n1. Sur l\'iPhone, ouvre dans Safari : ' + (LIEN ? LIEN + '#f=' + ADRESSE : ADRESSE + BASE + '/') + '\r\n2. Touche Partager, puis « Sur l\'écran d\'accueil ».\r\n3. Ouvre l\'appli et tape ce code : ' + R.code + '\r\n\r\nSi l\'appli demande une adresse : ' + ADRESSE + BASE + '/\r\n\r\nCe fichier disparaît tout seul après la première connexion.\r\n');
+}
+preparer();
+R.sessions = R.sessions || {}; if (!R.cle) { R.cle = alea(24); sauverR(); }
+const essais = new Map();
+function frein(ip) { const e = essais.get(ip); return e && e.n >= 5 && Date.now() - e.t < Math.min(3600e3, 30e3 * 2 ** (e.n - 5)); }
+function rate(ip) { const e = essais.get(ip) || { n: 0 }; e.n++; e.t = Date.now(); essais.set(ip, e); if (essais.size > 5000) essais.clear(); }
+const jeton = (req) => { const m = /(?:^|;\s*)sp=([A-Za-z0-9_-]{20,64})/.exec(req.headers.cookie || ''); const x = req.headers['x-jeton']; return m ? sha(m[1]) : /^[A-Za-z0-9_-]{20,64}$/.test(x || '') ? sha(x) : null; };
+// Pour les images et vidéos, une clé dans l'adresse qui permet seulement de les voir, liée à la connexion de l'iPhone
+if (!R.sel) { R.sel = alea(24); sauverR(); }
+const cleVue = (s) => crypto.createHmac('sha256', R.sel).update(s).digest('base64url'), connues = new Map();
+function peutVoir(req, u) { if (connecte(req)) return true; const t = u.searchParams.get('t') || ''; if (t.length !== 43) return false; let s = connues.get(t); if (!s) { s = Object.keys(R.sessions).find((x) => egal(cleVue(x), t)); if (!s) return false; connues.set(t, s); } return !!R.sessions[s]; }
+function connecte(req) { const j = jeton(req), s = j && R.sessions[j]; if (!s) return false; if (Date.now() - s > 30 * 864e5) { R.sessions[j] = Date.now(); sauverR(); } return true; }
+function ouvrirSession(req, res) { const j = alea(32); const l = Object.entries(R.sessions).sort((a, b) => b[1] - a[1]).slice(0, 19); R.sessions = Object.fromEntries(l); R.sessions[sha(j)] = Date.now(); sauverR(); res.setHeader('Set-Cookie', 'sp=' + j + '; Path=' + BASE + '/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict'); return ORIGINE && req.headers.origin === ORIGINE ? { jeton: j, vue: cleVue(sha(j)) } : {}; }
+
+// ---------- Outils HTTP ----------
+class Refus extends Error { constructor(code, m) { super(m); this.code = code; } }
+const SUR = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Frame-Options': 'DENY', 'X-Robots-Tag': 'noindex' };
+function json(req, res, o, code = 200) {
+  let b = Buffer.from(JSON.stringify(o)); const h = Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, SUR);
+  const fin = () => { h['Content-Length'] = b.length; res.writeHead(code, h); res.end(b); };
+  if (b.length > 2000 && /gzip/.test(req.headers['accept-encoding'] || '')) return zlib.gzip(b, { level: 5 }, (e, z) => { if (!e) { b = z; h['Content-Encoding'] = 'gzip'; } fin(); });
+  fin();
+}
+function corps(req, max = 2e6) { return new Promise((ok, ko) => { const c = []; let n = 0; req.on('data', (b) => { n += b.length; if (n > max) { ko(new Refus(413, 'trop gros')); req.destroy(); } else c.push(b); }); req.on('end', () => ok(Buffer.concat(c))); req.on('error', ko); req.on('aborted', () => ko(new Refus(400, 'coupé'))); }); }
+async function lireJson(req) { try { const o = JSON.parse((await corps(req)).toString('utf8') || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { if (e instanceof Refus) throw e; throw new Refus(400, 'demande illisible'); } }
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.heic': 'image/heic', '.heif': 'image/heif', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.3gp': 'video/3gpp', '.txt': 'text/plain; charset=utf-8' };
+function fichier(req, res, f, st, h) {
+  h = Object.assign({ 'Content-Type': MIME[path.extname(f).toLowerCase()] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Last-Modified': st.mtime.toUTCString() }, SUR, h);
+  let a = 0, b = st.size - 1, code = 200; const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (m && (m[1] || m[2]) && st.size) { if (!m[1]) a = Math.max(0, st.size - +m[2]); else { a = +m[1]; if (m[2]) b = Math.min(+m[2], b); } if (a > b) { res.writeHead(416, { 'Content-Range': 'bytes */' + st.size }); return res.end(); } code = 206; h['Content-Range'] = 'bytes ' + a + '-' + b + '/' + st.size; }
+  h['Content-Length'] = st.size ? b - a + 1 : 0; res.writeHead(code, h); if (req.method === 'HEAD' || !st.size) return res.end();
+  const s = fs.createReadStream(f, { start: a, end: b, highWaterMark: 1 << 17 }); s.on('error', () => res.destroy()); res.on('close', () => s.destroy()); s.pipe(res);
+}
+
+// ---------- Envois (reprise après coupure : on renvoie seulement ce qui manque) ----------
+const ENV = path.join(mag.prive, 'envois'); fs.mkdirSync(ENV, { recursive: true });
+const occupes = new Set();
+function menage() { // envois abandonnés depuis 7 jours, restes d'une coupure
+  try { fs.readdirSync(ENV).forEach((n) => { const f = path.join(ENV, n); if (Date.now() - fs.statSync(f).mtimeMs > 7 * 864e5) fs.rmSync(f, { force: true }); }); fs.readdirSync(mag.tmp).forEach((n) => { const f = path.join(mag.tmp, n); if (Date.now() - fs.statSync(f).mtimeMs > 864e5) fs.rmSync(f, { force: true }); }); } catch (e) { console.error('Ménage :', e.message); }
+  for (const i of [...mag.items.values()]) if (i.x && !i.z && Date.now() - i.x > 60 * 864e5) { try { mag.effacer(i); mag.ecrire([i]); } catch (e) { console.error(e.message); } } // corbeille : 60 jours
+  mag.sauvegarder();
+}
+const ficheE = (id) => { if (!/^[0-9a-f]{32}$/.test(id)) throw new Refus(404, 'envoi inconnu'); try { return JSON.parse(fs.readFileSync(path.join(ENV, id + '.json'), 'utf8')); } catch (e) { throw new Refus(404, 'envoi inconnu'); } };
+const recu = (id) => { try { return fs.statSync(path.join(ENV, id + '.bin')).size; } catch (e) { return 0; } };
+function place(n) { if (mag.libre() < n + RESERVE) throw new Refus(507, 'Plus assez de place sur la Freebox.'); }
+async function ecrireFlux(req, f, pos, max) {
+  const fh = await fsp.open(f, pos ? 'r+' : 'w'); let n = pos;
+  try { for await (const b of req) { if (n + b.length > max) throw new Refus(413, 'fichier plus gros que prévu'); await fh.write(b, 0, b.length, n); n += b.length; } } finally { await fh.sync().catch(() => {}); await fh.close(); }
+  return n;
+}
+const vue = (i) => (i.z ? { id: i.id, z: 1, r: i.r } : { id: i.id, n: i.n, k: i.k, s: i.s, t: i.t, d: i.d, la: i.la, lo: i.lo, v: i.v, c: i.c, f: i.f, x: i.x, m: i.m, dn: i.dn, ds: i.ds, lv: i.lv, ap: i.ap, r: i.r });
+const vueA = (a) => (a.z ? { id: a.id, z: 1, r: a.r } : { id: a.id, nom: a.nom, ids: a.ids, c: a.couv, r: a.r });
+const dateIso = (s) => { const m = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?/.exec(s || ''); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) : null; };
+
+async function api(req, res, u, p) {
+  const M = req.method, ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim(), oui = (o) => json(req, res, Object.assign({ ok: true }, o));
+  if (p === 'etat' && M === 'GET') { preparer(); return oui({ configure: !!R.mdp, connecte: connecte(req) }); }
+
+  // raccourci iPhone : une clé à part, qui permet seulement d'envoyer
+  if (p === 'raccourci') {
+    if (frein(ip)) throw new Refus(429, 'Trop d\'essais, réessaie plus tard.');
+    if (!egal(sha(req.headers['x-cle'] || u.searchParams.get('cle') || ''), sha(R.cle))) { rate(ip); throw new Refus(401, 'clé refusée'); }
+    const nom = path.basename(String(req.headers['x-nom'] ? decodeURIComponent(req.headers['x-nom']) : u.searchParams.get('nom') || '')), t = dateIso(u.searchParams.get('date'));
+    if (M === 'GET') { // « deja » ou « envoyer », en texte simple pour le raccourci
+      const i = nom && mag.connue(nom, { t }); res.writeHead(200, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, SUR)); return res.end(i ? 'deja' : 'envoyer'); }
+    if (M !== 'POST') throw new Refus(405, 'non');
+    place(+req.headers['content-length'] || 0);
+    const tmp = path.join(mag.tmp, 'rac-' + alea(9)), ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase(); let n;
+    try { n = await ecrireFlux(req, tmp, 0, MAX); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+    if (req.headers['content-length'] && n !== +req.headers['content-length']) { fs.rmSync(tmp, { force: true }); throw new Refus(400, 'envoi coupé'); }
+    const ext = Object.entries({ '.heic': 'image/heic', '.jpg': 'image/jpeg', '.png': 'image/png', '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.gif': 'image/gif' }).find((x) => x[1] === ct);
+    const vrai = signature(tmp) || (ext && ext[0]) || ''; let f = nom || 'photo'; if (!meta.type(f)) f += vrai || '.jpg';
+    const r = await mag.ranger(tmp, f, { q: 'raccourci', t }); if (!r.item.m) minis.demander(r.item.id); derniere('raccourci', r.nouveau); return oui({ nouveau: r.nouveau });
+  }
+  if (M !== 'GET' && M !== 'HEAD' && req.headers['x-sp'] !== '1') throw new Refus(403, 'demande refusée'); // aucune autre page web ne peut agir à notre place
+
+  if (p === 'installer' && M === 'POST') {
+    if (frein(ip)) throw new Refus(429, 'Trop d\'essais, réessaie plus tard.');
+    const o = await lireJson(req); if (R.mdp) throw new Refus(409, 'SynchroPhotos a déjà un mot de passe.');
+    if (!egal(String(o.code || '').replace(/\s/g, ''), R.code)) { rate(ip); throw new Refus(401, 'Ce code n\'est pas le bon.'); }
+    if (String(o.motdepasse || '').length < 8) throw new Refus(400, 'Choisis au moins 8 caractères.');
+    const s = alea(16), h = await scrypt(o.motdepasse, s); if (R.mdp) throw new Refus(409, 'déjà fait'); R.mdp = { s, h }; delete R.code; const se = ouvrirSession(req, res); fs.rmSync(NOTE, { force: true }); return oui(se);
+  }
+  if (p === 'connexion' && M === 'POST') {
+    if (frein(ip)) throw new Refus(429, 'Trop d\'essais, réessaie dans quelques minutes.');
+    const o = await lireJson(req); if (!R.mdp || !egal(await scrypt(o.motdepasse || '', R.mdp.s), R.mdp.h)) { rate(ip); throw new Refus(401, 'Mot de passe incorrect.'); }
+    essais.delete(ip); return oui(ouvrirSession(req, res));
+  }
+  if (!connecte(req)) throw new Refus(401, 'connexion nécessaire');
+  let m;
+  if (p === 'deconnexion' && M === 'POST') { delete R.sessions[jeton(req)]; sauverR(); return oui(); }
+  if (p === 'liste' && M === 'GET') { const d = +u.searchParams.get('depuis') || 0; return oui({ rev: mag.rev, items: [...mag.items.values()].filter((i) => i.r > d).map(vue), albums: [...mag.albums.values()].filter((a) => a.r > d).map(vueA) }); }
+
+  if (p === 'envoi' && M === 'POST') {
+    const o = await lireJson(req), taille = +o.taille; if (!meta.type(String(o.nom || ''))) throw new Refus(415, 'Ce type de fichier n\'est pas géré.'); if (!(taille > 0 && taille <= MAX)) throw new Refus(400, 'taille incorrecte');
+    const d = mag.connue(o.nom, { taille }); if (d && !d.z) { if (d.x) { mag.sortir(d); mag.ecrire([d]); } return oui({ deja: d.id }); }
+    place(taille); const id = sha([o.nom, taille, o.date].join('|')).slice(0, 32); fs.writeFileSync(path.join(ENV, id + '.json'), JSON.stringify({ nom: String(o.nom), taille, date: +o.date || null })); return oui({ envoi: id, recu: recu(id) });
+  }
+  if ((m = /^envoi\/([0-9a-f]{32})(\/fin)?$/.exec(p))) {
+    const id = m[1], e = ficheE(id), f = path.join(ENV, id + '.bin'); if (occupes.has(id)) throw new Refus(409, 'envoi déjà en cours'); occupes.add(id);
+    try {
+      if (M === 'PUT' && !m[2]) { const pos = +u.searchParams.get('pos') || 0, r = recu(id); if (pos !== r) return json(req, res, { ok: false, recu: r }, 409); await ecrireFlux(req, f, pos, e.taille); return oui({ recu: recu(id) }); }
+      if (M === 'POST' && m[2]) {
+        if (recu(id) !== e.taille) return json(req, res, { ok: false, recu: recu(id) }, 409);
+        const r = await mag.ranger(f, e.nom, { q: 'appli', tf: e.date ? meta.murale(e.date) : null, restaurer: true }); fs.rmSync(path.join(ENV, id + '.json'), { force: true });
+        if (!r.item.m) setTimeout(() => minis.demander(r.item.id), 20000); // l'iPhone envoie ses miniatures juste après
+        derniere('appli', r.nouveau); return oui({ item: vue(r.item), nouveau: r.nouveau });
+      }
+      throw new Refus(405, 'non');
+    } finally { occupes.delete(id); }
+  }
+  if ((m = /^mini\/([0-9a-f]{20})$/.exec(p)) && M === 'PUT') { // deux JPEG faits par l'iPhone : [taille du petit sur 4 octets][petit][grand]
+    const i = mag.items.get(m[1]); if (!i || i.z) throw new Refus(404, 'inconnue'); const b = await corps(req, 6e6), n = b.length > 8 ? b.readUInt32BE(0) : 0, a = b.subarray(4, 4 + n), g = b.subarray(4 + n), jpg = (x) => x.length > 200 && x[0] === 0xff && x[1] === 0xd8 && x[2] === 0xff;
+    if (!jpg(a) || !jpg(g)) throw new Refus(400, 'miniature illisible'); if (i.m !== 1) { fs.mkdirSync(path.dirname(mag.miniature(i.id, 's')), { recursive: true }); fs.writeFileSync(mag.miniature(i.id, 's'), a); fs.writeFileSync(mag.miniature(i.id, 'm'), g); i.m = 1; mag.ecrire([i]); } return oui();
+  }
+  if (p === 'photos' && M === 'POST') {
+    const o = await lireJson(req), l = (Array.isArray(o.ids) ? o.ids : []).slice(0, 5000).map((x) => mag.items.get(String(x))).filter((i) => i && !i.z), F = { favori: (i) => { i.f = 1; }, nonfavori: (i) => { delete i.f; }, corbeille: (i) => mag.jeter(i), restaurer: (i) => mag.sortir(i), effacer: (i) => mag.effacer(i), lieu: (i) => mag.lieu(i, +o.la, +o.lo), date: (i) => { i.t = +o.t; delete i.dn; } }[o.action];
+    if (!Object.hasOwn({ favori: 1, nonfavori: 1, corbeille: 1, restaurer: 1, effacer: 1, lieu: 1, date: 1 }, o.action)) throw new Refus(400, 'action inconnue');
+    if (o.action === 'lieu' && !(Math.abs(o.la) <= 90 && Math.abs(o.lo) <= 180)) throw new Refus(400, 'position incorrecte'); if (o.action === 'date' && !Number.isFinite(+o.t)) throw new Refus(400, 'date incorrecte');
+    const faits = []; let err = null; for (const i of l) { try { F(i); faits.push(i); } catch (e) { err = e; } } mag.ecrire(faits); if (err) throw err; return oui({ nombre: faits.length });
+  }
+  if ((m = /^albums(?:\/(a[0-9a-f]{12}))?$/.exec(p)) && M === 'POST') {
+    const o = await lireJson(req); let a = m[1] ? mag.albums.get(m[1]) : null; if (m[1] && (!a || a.z)) throw new Refus(404, 'album inconnu'); if (!a) { if (!String(o.nom || '').trim()) throw new Refus(400, 'Donne un nom à l\'album.'); a = mag.album(o.nom); }
+    else if (o.supprimer) { a.z = 1; a.ids = []; mag.ecrire([a]); return oui(); } else if (o.nom !== undefined && String(o.nom).trim()) { a.nom = String(o.nom).trim().slice(0, 100); a.auto = 0; }
+    if (Array.isArray(o.ajouter)) { const s = new Set(a.ids); o.ajouter.forEach((x) => { const i = mag.items.get(String(x)); if (i && !i.z) s.add(i.id); }); a.ids = [...s]; } if (Array.isArray(o.retirer)) { const s = new Set(o.retirer); a.ids = a.ids.filter((x) => !s.has(x)); } if (o.couverture && a.ids.includes(o.couverture)) a.couv = o.couverture;
+    mag.ecrire([a]); return oui({ album: vueA(a) });
+  }
+  if (p === 'import' && M === 'GET') return oui(imp.resume());
+  if (p === 'import' && M === 'POST') { const o = await lireJson(req); if (o.supprimer) imp.supprimer(String(o.supprimer)); else imp.demander(o); return oui(imp.resume()); }
+  if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif ? 1 : 0), dernier: R.dernier || {}, cle: R.cle, version: VERSION }); }
+  if (p === 'cle' && M === 'POST') { R.cle = alea(24); sauverR(); return oui({ cle: R.cle }); }
+  throw new Refus(404, 'inconnu');
+}
+function signature(f) { const b = Buffer.alloc(16), fd = fs.openSync(f, 'r'); fs.readSync(fd, b, 0, 16, 0); fs.closeSync(fd); const s = b.toString('latin1'); if (b[0] === 0xff && b[1] === 0xd8) return '.jpg'; if (s.startsWith('\x89PNG')) return '.png'; if (s.startsWith('GIF8')) return '.gif'; if (s.slice(4, 8) === 'ftyp') return /^(heic|heix|mif1|heim|heis|hevc)/.test(s.slice(8, 12)) ? '.heic' : s.slice(8, 10) === 'qt' ? '.mov' : '.mp4'; return ''; }
+let tD; function derniere(q, nouveau) { const j = new Date().toISOString().slice(0, 10), d = (R.dernier = R.dernier || {}); if (!d[q] || d[q].j !== j) d[q] = { j, n: 0 }; d[q].t = Date.now(); if (nouveau) d[q].n++; clearTimeout(tD); tD = setTimeout(sauverR, 2000); }
+let VERSION = ''; try { VERSION = JSON.parse(fs.readFileSync(path.join(APPLI, 'version.json'), 'utf8')).version; } catch (e) {}
+
+const CSP = "default-src 'self'; img-src 'self' blob: data: https://tile.openstreetmap.org; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const serveur = http.createServer(async (req, res) => {
+  try {
+    const u = new URL(req.url, 'http://x'); let p = u.pathname;
+    if (p === BASE) { res.writeHead(301, { Location: BASE + '/' }); return res.end(); }
+    if (!p.startsWith(BASE + '/')) throw new Refus(404, 'inconnu'); p = p.slice(BASE.length + 1);
+    if (ORIGINE && /^(api|m|o)\//.test(p)) { res.setHeader('Access-Control-Allow-Origin', ORIGINE); res.setHeader('Vary', 'Origin'); if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, PUT', 'Access-Control-Allow-Headers': 'x-sp, x-jeton, content-type', 'Access-Control-Max-Age': '86400' }); return res.end(); } }
+    if (p.startsWith('api/')) return await api(req, res, u, p.slice(4));
+    if (req.method !== 'GET' && req.method !== 'HEAD') throw new Refus(405, 'non');
+    let m;
+    if ((m = /^m\/([0-9a-f]{20})\/(s|m)$/.exec(p)) || (m = /^o\/([0-9a-f]{20})$/.exec(p))) {
+      if (!peutVoir(req, u)) throw new Refus(401, 'connexion nécessaire'); const i = mag.items.get(m[1]); if (!i || i.z) throw new Refus(404, 'inconnue');
+      const f = m[2] ? mag.miniature(i.id, m[2]) : mag.chemin(i); let st; try { st = await fsp.stat(f); } catch (e) { if (m[2] && i.m === 1 && e.code === 'ENOENT') { i.m = 0; } if (m[2]) minis.demander(i.id, true); throw new Refus(404, 'pas encore prête'); }
+      const h = { 'Cache-Control': 'private, max-age=31536000, immutable' }; if (!m[2]) { h['Content-Security-Policy'] = "sandbox; default-src 'none'"; if (u.searchParams.has('dl')) h['Content-Disposition'] = "attachment; filename*=UTF-8''" + encodeURIComponent(i.n); }
+      return fichier(req, res, f, st, h);
+    }
+    if (!/^[A-Za-z0-9._-]*$/.test(p)) throw new Refus(404, 'inconnu');
+    const f = path.join(APPLI, p || 'index.html'); let st; try { st = await fsp.stat(f); } catch (e) { throw new Refus(404, 'inconnu'); } if (!st.isFile()) throw new Refus(404, 'inconnu');
+    return fichier(req, res, f, st, { 'Cache-Control': 'no-cache', 'Content-Security-Policy': CSP });
+  } catch (e) {
+    const sain = e instanceof Refus || (Number.isInteger(e.code) && e.code >= 400 && e.code < 600); if (!sain) console.error(req.method, req.url.split('?')[0], e);
+    if (res.headersSent) return res.destroy(); const code = sain ? e.code : e.code === 'ENOSPC' ? 507 : 500;
+    if (!req.complete) res.setHeader('Connection', 'close'); json(req, res, { ok: false, erreur: sain ? e.message : code === 507 ? 'Le disque de la Freebox est plein.' : 'Problème sur le serveur.' }, code);
+  }
+});
+serveur.requestTimeout = 0; serveur.headersTimeout = 60000; serveur.keepAliveTimeout = 65000;
+serveur.listen(PORT, '127.0.0.1', () => { console.log('SynchroPhotos ' + VERSION + ' : ' + mag.items.size + ' éléments, port ' + PORT); menage(); setTimeout(() => minis.manquantes(), 5000); });
+setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setTimeout(() => imp.tic(), 10e3);
+process.on('SIGTERM', () => { sauverR(); process.exit(0); });
