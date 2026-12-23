@@ -143,7 +143,7 @@ function route() {
 }
 // La barre du haut est sortie de la partie qui défile : toujours visible, et nette (iOS floute ce qui défile sous l'heure).
 const EN = $('#entete');
-function entete() { const h = V.firstElementChild; if (h && h.matches('.tete, .retour, .collant')) { EN.replaceChildren(h); EN.hidden = false; } else { EN.replaceChildren(); EN.hidden = true; } V.style.top = EN.offsetHeight + 'px'; obsV.takeRecords(); }
+function entete() { const h = V.firstElementChild; if (h && h.matches('.tete, .tetes, .retour, .collant')) { EN.replaceChildren(h); EN.hidden = false; } else { EN.replaceChildren(); EN.hidden = true; } V.style.top = EN.offsetHeight + 'px'; obsV.takeRecords(); }
 const obsV = new MutationObserver((l) => { if (l.some((m) => m.addedNodes.length)) entete(); }); obsV.observe(V, { childList: true });
 new ResizeObserver(() => { V.style.top = EN.offsetHeight + 'px'; }).observe(EN);
 function afficher(y) { barre(null); V.className = ''; VUES[R.nom](R.arg); entete(); V.scrollTop = y; barreSel(); poignee(); }
@@ -155,10 +155,11 @@ const titre = (t, h) => `<div class="titre"><h2>${t}</h2>${h ? `<button data-va=
 const TRIS = { favoris: ['Favoris', () => E.tri.filter((i) => i.f)], captures: ['Captures d\'écran', () => E.tri.filter(capture)], recents: ['Ajouts récents', () => E.tri.slice().sort((a, b) => b.r - a.r).slice(0, 500)], corbeille: ['Corbeille', () => [...E.items.values()].filter((i) => i.x).sort((a, b) => b.x - a.x)] };
 const VUES = {
   photos() {
-    barre('photos'); const s = S.vers ? [] : souvenirs();
-    V.innerHTML = tete() + (s.length ? `<div class="rang souvenirs">${s.map((x, n) => `<button class="souvenir" data-s="${n}">${imgde(x.l[Math.floor(x.l.length / 2)])}<span>${esc(x.t)}<small>${esc(x.s)}</small></span></button>`).join('')}</div>` : '') + '<div id="g"></div>';
+    barre('photos'); const type = R.type || '', l = type ? E.tri.filter((i) => (i.k === 'v') === (type === 'v')) : E.tri, s = S.vers || type ? [] : souvenirs();
+    V.innerHTML = `<div class="tetes">${tete()}${E.tri.length ? `<div class="types" role="group" aria-label="Afficher">${[['', 'Tout'], ['i', 'Photos'], ['v', 'Vidéos']].map(([k, t]) => `<button data-type="${k}" aria-pressed="${k === type}">${t}</button>`).join('')}</div>` : ''}</div>` + (s.length ? `<div class="rang souvenirs">${s.map((x, n) => `<button class="souvenir" data-s="${n}">${imgde(x.l[Math.floor(x.l.length / 2)])}<span>${esc(x.t)}<small>${esc(x.s)}</small></span></button>`).join('')}</div>` : '') + '<div id="g"></div>';
     $$('[data-s]', V).forEach((b) => { b.onclick = () => lecteur(s[+b.dataset.s].l, s[+b.dataset.s].l[0].id); });
-    if (E.tri.length) grille($('#g'), E.tri, { jours: true }); else $('#g').innerHTML = E.pret ? vide('image', 'Aucune photo pour l\'instant', 'Envoie tes premières photos vers la Freebox.', '<p style="margin-top:20px"><button class="bouton" data-va="sauvegarde">Commencer</button></p>') : vide('nuage', 'Chargement…', 'Lecture de ta photothèque.');
+    $$('[data-type]', V).forEach((b) => { b.onclick = () => { if (type === b.dataset.type) return V.scrollTo({ top: 0, behavior: 'smooth' }); R.type = b.dataset.type; if (!S.vers && S.mode !== 'montage') { S.ids.clear(); S.mode = false; } /* rien de coché hors de vue */ if (G) G.fin(); afficher(0); }; });
+    if (l.length) grille($('#g'), l, { jours: true }); else if (type && E.tri.length) $('#g').innerHTML = type === 'v' ? vide('video', 'Aucune vidéo', 'Tes vidéos apparaîtront ici.') : vide('image', 'Aucune photo', 'Tes photos apparaîtront ici.'); else $('#g').innerHTML = E.pret ? vide('image', 'Aucune photo pour l\'instant', 'Envoie tes premières photos vers la Freebox.', '<p style="margin-top:20px"><button class="bouton" data-va="sauvegarde">Commencer</button></p>') : vide('nuage', 'Chargement…', 'Lecture de ta photothèque.');
   },
   collections() {
     barre('collections'); const al = [...E.albums.values()].sort((a, b) => b.r - a.r), li = lieux().slice(0, 12);

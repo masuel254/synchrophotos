@@ -15,6 +15,7 @@ h1,h2,p{margin:0}
 #vue::-webkit-scrollbar,.rang::-webkit-scrollbar{display:none}
 #vue.avecbarre{padding-bottom:calc(118px + var(--bas))}
 .tete{display:flex;align-items:center;gap:2px;padding:8px 12px 0 16px;height:58px}
+.types{display:flex;gap:8px;padding:6px 16px 4px}.types button{min-height:44px;padding:0 16px;border:1px solid var(--trait);border-radius:12px;font-size:15px;font-weight:600}.types [aria-pressed=true]{background:var(--choisi);color:var(--surchoisi);border-color:transparent}
 .tete strong{flex:1;margin-left:9px;font-size:21px;font-weight:600;letter-spacing:-.01em}
 .tete img{width:30px;height:30px;border-radius:8px}
 .rond{width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:22px;position:relative}
