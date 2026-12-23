@@ -9,6 +9,7 @@ const ADRESSE = process.env.SP_ADRESSE || '', APPLI = [path.join(__dirname, '..'
 if (!RACINE || !fs.existsSync(path.join(RACINE, '.synchro', 'disque'))) { console.error('Disque de la Freebox absent : on attend.'); process.exit(1); } // jamais d'écriture à côté du disque
 const ORIGINE = process.env.SP_ORIGINE || '', LIEN = process.env.SP_LIEN || ''; // l'appli publiée sur GitHub : seule autre page autorisée à parler à ce serveur
 const mag = new Magasin(RACINE), minis = new Minis(mag), imp = new Takeout(mag, minis, { reserve: RESERVE }), comp = new Comparer(mag, path.join(path.dirname(path.resolve(RACINE)), 'Photos')), suivi = new Suivi(mag.prive);
+minis.calme = () => suivi.repos() > 20e3; // pendant une copie de l'iPhone, seules les vignettes affichées à l'écran sont faites : le reste ralentirait la copie
 const rep = new Reprise(mag, minis, comp, { reserve: RESERVE, occupe: () => suivi.repos() < 60e3 || imp.actif || comp.actif });
 imp.ancien = (nom) => { const a = mag.albumNomme(nom); return a && [...rep.albums.values()].includes(a.id) ? a : null; };
 
@@ -69,10 +70,12 @@ function menage() { // envois abandonnés depuis 7 jours, restes d'une coupure
 const ficheE = (id) => { if (!/^[0-9a-f]{32}$/.test(id)) throw new Refus(404, 'envoi inconnu'); try { return JSON.parse(fs.readFileSync(path.join(ENV, id + '.json'), 'utf8')); } catch (e) { throw new Refus(404, 'envoi inconnu'); } };
 const recu = (id) => { try { return fs.statSync(path.join(ENV, id + '.bin')).size; } catch (e) { return 0; } };
 function place(n) { if (mag.libre() < n + RESERVE) throw new Refus(507, 'Plus assez de place sur la Freebox.'); }
-async function ecrireFlux(req, f, pos, max) {
-  const fh = await fsp.open(f, pos ? 'r+' : 'w'); let n = pos;
-  try { for await (const b of req) { if (n + b.length > max) throw new Refus(413, 'fichier plus gros que prévu'); await fh.write(b, 0, b.length, n); n += b.length; } } finally { await fh.sync().catch(() => {}); await fh.close(); }
-  return n;
+// Écrit ce qui arrive par paquets de 1 Mo. « mes » reçoit l'empreinte du fichier (inutile de le relire ensuite) et le temps passé sur le disque.
+async function ecrireFlux(req, f, pos, max, mes) {
+  const fh = await fsp.open(f, pos ? 'r+' : 'w'), h = mes && crypto.createHash('sha256'); let n = pos, q = pos, l = [], disque = 0;
+  const vider = async () => { if (n === q) return; const b = l.length > 1 ? Buffer.concat(l) : l[0], t = Date.now(); l = []; if (h) h.update(b); for (let k = 0; k < b.length;) k += (await fh.write(b, k, b.length - k, q + k)).bytesWritten; q += b.length; disque += Date.now() - t; };
+  try { try { for await (const b of req) { if (n + b.length > max) throw new Refus(413, 'fichier plus gros que prévu'); l.push(b); n += b.length; if (n - q >= 1 << 20) await vider(); } } finally { await vider(); } } finally { const t = Date.now(); await fh.sync().catch(() => {}); await fh.close(); disque += Date.now() - t; }
+  if (mes) { mes.h = h.digest('hex'); mes.disque = disque; } return n;
 }
 const vue = (i) => (i.z || i.vd ? { id: i.id, z: 1, r: i.r } : { id: i.id, n: i.n, k: i.k, s: i.s, t: i.t, d: i.d, la: i.la, lo: i.lo, v: i.v, c: i.c, f: i.f, x: i.x, m: i.m, dn: i.dn, ds: i.ds, lv: i.lv, ap: i.ap, vs: mag.versions.autres(i).map((x) => x.s), r: i.r });
 const vueA = (a) => (a.z ? { id: a.id, z: 1, r: a.r } : { id: a.id, nom: a.nom, ids: a.ids, c: a.couv, r: a.r });
@@ -97,14 +100,14 @@ async function api(req, res, u, p) {
     if (M === 'GET') { // « deja » ou « envoyer », en texte simple pour le raccourci
       suivi.total(u.searchParams.get('total')); const i = nom && mag.dejaRaccourci(nom, { cle: trace, t, precise: /\d:\d\d:\d\d/.test(brut), rang: suivi.rang(nom + '|' + brut) }); if (nom) suivi.verifier(nom + '|' + brut, !!i); res.writeHead(200, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, SUR)); return res.end(i ? 'deja' : 'envoyer'); }
     if (M !== 'POST') throw new Refus(405, 'non');
-    suivi.debutEnvoi(); let bilan = null; try {
+    suivi.debutEnvoi(); let bilan = null; const t0 = Date.now(), mes = {}; try {
     place(+req.headers['content-length'] || 0);
     const tmp = path.join(mag.tmp, 'rac-' + alea(9)), ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase(); let n;
-    try { n = await ecrireFlux(req, tmp, 0, MAX); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+    try { n = await ecrireFlux(req, tmp, 0, MAX, mes); mes.recu = Date.now(); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
     if (req.headers['content-length'] && n !== +req.headers['content-length']) { fs.rmSync(tmp, { force: true }); throw new Refus(400, 'envoi coupé'); }
     const ext = Object.entries({ '.heic': 'image/heic', '.jpg': 'image/jpeg', '.png': 'image/png', '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.gif': 'image/gif' }).find((x) => x[1] === ct);
     const vrai = signature(tmp) || (ext && ext[0]) || ''; let f = nom || 'photo'; if (!meta.type(f)) f += vrai || '.jpg';
-    const r = await mag.ranger(tmp, f, { q: 'raccourci', t, rk: trace }); bilan = r; if (!r.item.m) minis.demander(r.item.id); derniere('raccourci', r.nouveau); return oui({ nouveau: r.nouveau });
+    const r = await mag.ranger(tmp, f, { q: 'raccourci', t, rk: trace, h: mes.h }); bilan = r; suivi.mesurer(mes.recu - t0 - mes.disque, mes.disque + Date.now() - mes.recu, n); if (!r.item.m) minis.demander(r.item.id); derniere('raccourci', r.nouveau); return oui({ nouveau: r.nouveau });
     } finally { suivi.finEnvoi(bilan); }
   }
   if (M !== 'GET' && M !== 'HEAD' && req.headers['x-sp'] !== '1') throw new Refus(403, 'demande refusée'); // aucune autre page web ne peut agir à notre place

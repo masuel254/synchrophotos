@@ -4,20 +4,21 @@
 const fs = require('fs'), path = require('path'), image = require('./image'), plein = image.plein;
 const lancer = async (c, a) => (await image.lancer(c, a)) !== null, MOTEUR = 2; // à augmenter quand on sait lire plus de photos : les échecs sont alors repris
 class Minis {
-  constructor(mag) { this.mag = mag; this.file = []; this.vus = new Set(); this.actif = false; }
+  constructor(mag) { this.mag = mag; this.file = []; this.vus = new Set(); this.presse = new Set(); this.actif = false; this.calme = () => true; }
   manquantes() { for (const i of this.mag.items.values()) if (!i.z && !i.vd && (!i.m || (i.m === 2 && (i.me || 1) < MOTEUR))) this.demander(i.id); }
   // photos affichées à l'écran : avant toutes les autres, dans l'ordre de l'écran
   devant(ids) {
     const l = ids.map((id) => this.mag.items.get(id)).filter((i) => i && !i.z && !i.m && !i.vd && (!this.vus.has(i.id) || this.file.includes(i.id))); if (!l.length) return;
-    const s = new Set(l.map((i) => i.id)); this.file = [...s, ...this.file.filter((id) => !s.has(id))]; s.forEach((id) => this.vus.add(id)); this.tourner();
+    const s = new Set(l.map((i) => i.id)); this.file = [...s, ...this.file.filter((id) => !s.has(id))]; s.forEach((id) => { this.vus.add(id); this.presse.add(id); }); this.tourner();
   }
-  demander(id, vite) { if (this.vus.has(id)) { if (vite) { const k = this.file.indexOf(id); if (k > 0) { this.file.splice(k, 1); this.file.unshift(id); } } } else { this.vus.add(id); if (vite) this.file.unshift(id); else this.file.push(id); } this.tourner(); }
+  demander(id, vite) { if (vite) this.presse.add(id); if (this.vus.has(id)) { if (vite) { const k = this.file.indexOf(id); if (k > 0) { this.file.splice(k, 1); this.file.unshift(id); } } } else { this.vus.add(id); if (vite) this.file.unshift(id); else this.file.push(id); } this.tourner(); }
   async tourner() {
     if (this.actif) return; this.actif = true;
     while (this.file.length) {
+      if (!this.presse.has(this.file[0]) && !this.calme()) { await new Promise((r) => setTimeout(r, 500)); continue; }
       const id = this.file.shift(), i = this.mag.items.get(id);
       if (i && !i.z && i.m !== 1) { try { await this.faire(i); } catch (e) { console.error('Miniature impossible :', id, e.message); } await new Promise((r) => setTimeout(r, 20)); }
-      this.vus.delete(id);
+      this.vus.delete(id); this.presse.delete(id);
     }
     this.actif = false;
   }
