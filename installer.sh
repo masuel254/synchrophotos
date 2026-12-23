@@ -1,6 +1,6 @@
 #!/bin/bash
 # SynchroPhotos : installation et mise à jour dans la machine virtuelle de la Freebox.
-# Lancé en tâche de fond par la mise à jour du relais. Rien à taper. On peut le relancer sans risque.
+# Lancé en tâche de fond par la mise à jour du relais, ou par le bouton « Mettre à jour maintenant » de l'appli (argument « bouton »). Rien à taper. On peut le relancer sans risque.
 # Règle : ne jamais gêner les caméras. Au moindre doute, on remet tout comme avant et on s'arrête.
 set -u
 Z="${SP_ESSAI:-}"                       # racine de remplacement, seulement pour les essais
@@ -8,22 +8,31 @@ SRC="${SP_SOURCE:-https://codeload.github.com/masuel254/synchrophotos/tar.gz/ref
 VER="${SP_VERSION:-https://raw.githubusercontent.com/masuel254/synchrophotos/main/docs/version.json}"
 OPT=$Z/opt/synchrophotos; ENVR=$Z/etc/relais/relais.env; CADDY=$Z/etc/caddy/Caddyfile; UNIT=$Z/etc/systemd/system/synchrophotos.service
 PORT=8091; RELAIS=8080
-fin() { echo "SynchroPhotos : $*"; exit 0; }
+INST="${SP_INSTALLER:-https://raw.githubusercontent.com/masuel254/synchrophotos/main/installer.sh}"
+UNITS=$Z/etc/systemd/system; COURS=$Z/run/synchrophotos   # petit dossier en mémoire, partagé avec le serveur : « demande » et « resultat »
+fin() { echo "SynchroPhotos : $*"; [ -d $COURS ] && echo "$*" > $COURS/resultat; exit 0; }
+# Par le bouton : on prend d'abord la dernière version de ce programme.
+if [ "${1:-}" = bouton ]; then
+  P=$(mktemp); curl -fsSL --max-time 30 "$INST" -o "$P" && [ -s "$P" ] && bash -n "$P" && exec /bin/bash "$P" suite "$P"
+  rm -f "$P"
+fi
+# Jamais deux installations à la fois (minuterie et bouton).
+mkdir -p $Z/run; exec 9> $Z/run/synchrophotos-maj.verrou; flock -n 9 || { echo "SynchroPhotos : installation déjà en cours"; exit 0; }
 getv() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$ENVR" 2>/dev/null | tail -n1; }
 
 REC=$(getv REC_DIR); URL=$(getv PUBLIC_URL)
 [ -n "$REC" ] && [ -n "$URL" ] || fin "réglages du relais introuvables"
 MNT=$(dirname "$REC")
 mountpoint -q "$MNT" || fin "disque de la Freebox absent"   # jamais de photos sur le petit disque de la VM
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+T=$(mktemp -d); trap 'rm -rf "$T"; [ "${1:-}" != suite ] || rm -f "$2"' EXIT
 
 NEUVE=$(curl -fsSL --max-time 30 "$VER" | tr -d ' \n'); [ -n "$NEUVE" ] || fin "version illisible"
-ICI=$(tr -d ' \n' < $OPT/appli/version.json 2>/dev/null)
+ICI=$(cat $OPT/appli/version.json 2>/dev/null | tr -d ' \n')
 CHANGE=0
 # Une copie de l'iPhone est en cours ? On ne coupe rien : nouvel essai dans un quart d'heure.
 occupe() {
   local P="$MNT/SynchroPhotos/.synchro"
-  if [ -f "$P/activite.json" ]; then [ -n "$(find "$P/activite.json" -mmin -5 2>/dev/null)" ]
+  if [ -f $OPT/serveur/suivi.js ]; then [ -n "$(find "$P/activite.json" -mmin -5 2>/dev/null)" ]
   else [ -n "$(find "$P/reglages.json" -mmin -5 2>/dev/null)" ] || grep -qi "0100007F:$(printf %04X $PORT) [0-9A-F]*:[0-9A-F]* 01 " /proc/net/tcp; fi   # versions sans suivi : une connexion ouverte suffit
 }
 if [ "$NEUVE" != "$ICI" ]; then
@@ -39,6 +48,7 @@ if [ "$NEUVE" != "$ICI" ]; then
   N=$T/n; mkdir $N && mv $T/x/serveur $N/serveur && mv $T/x/docs $N/appli || fin "téléchargement incomplet"
   for f in serveur/serveur.js serveur/lieux.tsv appli/index.html appli/app.js appli/montage.js; do [ -s $N/$f ] || fin "fichier manquant : $f"; done
   for f in $N/serveur/*.js $N/appli/*.js; do node --check "$f" || fin "fichier invalide : $f"; done
+  if [ -d $OPT ] && occupe; then fin "copie en cours, mise à jour reportée"; fi   # une copie a pu commencer pendant le téléchargement
   rm -rf $OPT.neuf $OPT.avant; mkdir -p "$(dirname $OPT)"; mkdir $OPT.neuf; cp -r $N/serveur $N/appli $OPT.neuf/
   [ -d $OPT ] && mv $OPT $OPT.avant; mv $OPT.neuf $OPT; CHANGE=1
 fi
@@ -56,6 +66,10 @@ RequiresMountsFor="$MNT"
 [Service]
 Environment=TZ=Europe/Paris SP_PORT=$PORT SP_BASE=/photos SP_RESERVE_GO=50 SP_ADRESSE=$URL SP_ORIGINE=https://masuel254.github.io SP_LIEN=https://masuel254.github.io/synchrophotos/
 Environment="SP_DOSSIER=$D"
+Environment=SP_MAJ=/run/synchrophotos SP_VERSION=$VER
+RuntimeDirectory=synchrophotos
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 ExecStart=/usr/bin/node --max-old-space-size=160 /opt/synchrophotos/serveur/serveur.js
 Restart=always
 RestartSec=30
@@ -92,6 +106,32 @@ if [ $CHANGE = 1 ]; then
   fi
   rm -rf $OPT.avant
 fi
+
+# Bouton « Mettre à jour maintenant » : le serveur pose un fichier vide, le système lance ce programme. La minuterie du relais n'est pas concernée.
+cat > $T/bouton.path <<FIN
+[Unit]
+Description=SynchroPhotos : mise à jour demandée depuis l'appli
+[Path]
+PathExists=/run/synchrophotos/demande
+Unit=synchrophotos-bouton.service
+[Install]
+WantedBy=multi-user.target
+FIN
+cat > $T/bouton.service <<FIN
+[Unit]
+Description=SynchroPhotos : installation demandée depuis l'appli
+[Service]
+Type=oneshot
+ExecStartPre=/bin/rm -f /run/synchrophotos/demande
+ExecStart=/bin/bash /opt/synchrophotos-maj.sh bouton
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=300M
+TimeoutStartSec=1800
+FIN
+B=0; for u in path service; do cmp -s $T/bouton.$u $UNITS/synchrophotos-bouton.$u || { install -m 644 $T/bouton.$u $UNITS/synchrophotos-bouton.$u; B=1; }; done
+[ $B = 0 ] || systemctl daemon-reload
+if [ -f $Z/opt/synchrophotos-maj.sh ] && systemctl enable synchrophotos-bouton.path >/dev/null 2>&1 && systemctl $([ $B = 0 ] && echo start || echo restart) synchrophotos-bouton.path; then : > $COURS/pret; else rm -f $COURS/pret; fi 2>/dev/null
 
 # Adresse https : /photos va à SynchroPhotos, tout le reste au relais comme avant. (Refait si le relais est réinstallé.)
 if ! grep -q SynchroPhotos $CADDY; then

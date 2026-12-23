@@ -2,10 +2,10 @@
 'use strict';
 const { test, before, after } = require('node:test'), A = require('node:assert/strict'), fs = require('fs'), path = require('path'), os = require('os'), { execFileSync, spawn } = require('child_process');
 const D = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-')), RAC = path.join(D, 'disque'), SRC = path.join(D, 'src'), PORT = 18091, B = 'http://127.0.0.1:' + PORT + '/photos/';
-let P, cookie = '', cle, journal = '';
+const MAJ = path.join(D, 'maj'), ICI = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'version.json'), 'utf8')).version; let publiee = ICI, P, cookie = '', cle, journal = '';
 const sh = (c, ...a) => execFileSync(c, a, { stdio: ['ignore', 'pipe', 'pipe'] }), dors = (n) => new Promise((r) => setTimeout(r, n));
 const api = async (m, p, o, h = {}) => { const r = await fetch(B + 'api/' + p, { method: m, headers: Object.assign({ 'x-sp': '1', cookie }, h), body: o === undefined ? undefined : Buffer.isBuffer(o) ? o : JSON.stringify(o) }); const t = await r.text(); let j; try { j = JSON.parse(t); } catch (e) { j = t; } return { s: r.status, j, c: r.headers.get('set-cookie') }; };
-async function demarrer() { P = spawn(process.execPath, ['--max-old-space-size=160', path.join(__dirname, '..', 'serveur', 'serveur.js')], { env: Object.assign({}, process.env, { SP_DOSSIER: RAC, SP_PORT: PORT, SP_RESERVE_GO: 1, SP_ADRESSE: 'https://exemple.test', SP_ORIGINE: 'https://pages.test', TZ: 'Europe/Paris' }) }); P.stdout.on('data', (b) => { journal += b; }); P.stderr.on('data', (b) => { journal += b; }); for (let i = 0; i < 50; i++) { await dors(100); try { await fetch(B); return; } catch (e) {} } throw new Error('pas démarré ' + journal); }
+async function demarrer() { P = spawn(process.execPath, ['--max-old-space-size=160', path.join(__dirname, '..', 'serveur', 'serveur.js')], { env: Object.assign({}, process.env, { SP_DOSSIER: RAC, SP_PORT: PORT, SP_RESERVE_GO: 1, SP_ADRESSE: 'https://exemple.test', SP_ORIGINE: 'https://pages.test', SP_MAJ: MAJ, SP_VERSION: 'http://127.0.0.1:18092/', TZ: 'Europe/Paris' }) }); P.stdout.on('data', (b) => { journal += b; }); P.stderr.on('data', (b) => { journal += b; }); for (let i = 0; i < 50; i++) { await dors(100); try { await fetch(B); return; } catch (e) {} } throw new Error('pas démarré ' + journal); }
 const arreter = () => new Promise((r) => { P.once('exit', r); P.kill('SIGKILL'); });
 async function envoyer(f, nom, coupe) { const b = fs.readFileSync(f), e = await api('POST', 'envoi', { nom, taille: b.length, date: Date.parse('2026-01-02T10:00:00Z') }); if (e.j.deja || !e.j.envoi) return e; if (coupe) { await api('PUT', 'envoi/' + e.j.envoi + '?pos=0', b.subarray(0, coupe)); return e; } const r = await api('PUT', 'envoi/' + e.j.envoi + '?pos=' + e.j.recu, b.subarray(e.j.recu)); A.equal(r.s, 200); return api('POST', 'envoi/' + e.j.envoi + '/fin'); }
 const liste = async () => { const l = (await api('GET', 'liste')).j; return { i: Object.fromEntries(l.items.filter((x) => !x.z).map((x) => [x.n, x])), a: Object.fromEntries(l.albums.filter((x) => !x.z).map((x) => [x.nom, x])), rev: l.rev }; };
@@ -126,6 +126,17 @@ test('comparaison avec un ancien dossier : lecture seule, au doute on garde', as
   await api('POST', 'photos', { ids: [ids[0]], action: 'corbeille' }); for (let k = 0; k < 250; k++) { await pret(); if (r.dossiers[0].a === 2) break; await dors(100); } A.equal(r.dossiers[0].a, 2, 'une photo à la corbeille ne compte pas'); A.equal(etat(), avant);
 });
 test('miniatures fabriquées pour tous les formats', async () => { for (let k = 0; k < 150; k++) { const l = Object.values((await liste()).i); if (l.every((i) => i.m)) break; await dors(200); } const l = Object.values((await liste()).i); l.forEach((i) => A.equal(i.m, 1, i.n)); const r = await fetch(B + 'm/' + l[0].id + '/s', { headers: { cookie } }); A.equal(r.headers.get('content-type'), 'image/jpeg'); });
+test('mettre à jour maintenant : demande posée au repos, jamais pendant une copie', async () => {
+  const w = require('http').createServer((q, r) => r.end(JSON.stringify({ version: publiee }))).listen(18092, '127.0.0.1'), relance = async () => { await arreter(); await demarrer(); }, dem = path.join(MAJ, 'demande'), act = path.join(RAC, '.synchro', 'activite.json');
+  try {
+    A.equal((await fetch(B + 'api/maj')).status, 401); A.equal((await api('GET', 'maj')).j.possible, false); A.equal((await api('POST', 'maj', {})).s, 409, 'pas de lanceur : on ne promet rien');
+    fs.mkdirSync(MAJ); fs.writeFileSync(path.join(MAJ, 'pret'), ''); const vieillir = () => { const c = fs.existsSync(act) ? JSON.parse(fs.readFileSync(act, 'utf8')) : {}; c.t = Date.now() - 6 * 60e3; fs.writeFileSync(act, JSON.stringify(c)); };
+    vieillir(); await relance(); let r = (await api('POST', 'maj', {})).j; A.equal(r.neuve, ICI); A.equal(r.voulue, false); A.equal(fs.existsSync(dem), false, 'déjà à jour : rien à faire');
+    publiee = '99.0.0'; await relance(); A.equal((await api('GET', 'maj')).j.neuve, '99.0.0'); await fetch(B + 'api/raccourci?cle=' + (await api('GET', 'reglages')).j.cle + '&nom=IMG_8001&date=2026-12-20T10:00:00%2B01:00');
+    r = (await api('POST', 'maj', {})).j; A.equal(r.voulue, true); A.ok(r.attente > 5 * 60e3); await dors(300); A.equal(fs.existsSync(dem), false, 'copie en cours : on attend');
+    await arreter(); vieillir(); await demarrer(); r = (await api('POST', 'maj', {})).j; A.equal(r.voulue, false); A.equal(fs.existsSync(dem), true, 'au repos : installation demandée');
+  } finally { w.close(); w.closeAllConnections(); }
+});
 test('mot de passe oublié : un fichier « oubli » sur le disque redonne un code', async () => { fs.writeFileSync(path.join(RAC, 'oubli.txt'), ''); A.equal((await api('GET', 'etat')).j.configure, false); A.equal((await api('GET', 'liste')).s, 401); A.ok(fs.existsSync(path.join(RAC, 'OUVRIR SYNCHROPHOTOS.txt'))); });
 test('aucune erreur inattendue dans le journal', () => { A.doesNotMatch(journal, /TypeError|ReferenceError|Unhandled/); });
 
