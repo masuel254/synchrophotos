@@ -26,9 +26,10 @@ function dater(m, nom, dossiers, mtime, rang) {
 }
 
 class Reprise {
+  // ecran() : des vignettes sont attendues à l'écran, elles passent avant la copie
   // occupe() : un envoi de l'iPhone ou un import Google est en cours, on lui laisse la place
-  constructor(mag, minis, comp, { reserve, occupe }) {
-    Object.assign(this, { mag, minis, comp, reserve, occupe, dossier: comp.dossier }); this.journal = path.join(mag.prive, 'reprise.jsonl'); this.etatF = path.join(mag.prive, 'reprise-etat.json');
+  constructor(mag, minis, comp, { reserve, occupe, ecran }) {
+    Object.assign(this, { mag, minis, comp, reserve, occupe, ecran, dossier: comp.dossier }); this.journal = path.join(mag.prive, 'reprise.jsonl'); this.etatF = path.join(mag.prive, 'reprise-etat.json');
     this.faits = new Map(); this.albums = new Map(); this.sales = new Set(); this.actif = ''; this.stop = false; this.pause = false;
     this.etat = { demande: false, fini: 0, mesure: null, fait: 0, total: 0, octets: 0, copiees: 0, deja: 0, dates: 0, erreurs: [], message: '' };
     try { Object.assign(this.etat, JSON.parse(fs.readFileSync(this.etatF, 'utf8'))); } catch (e) { /* jamais lancée */ }
@@ -70,7 +71,7 @@ class Reprise {
     try {
       for (let rang = 0; rang < l.out.length; rang++) {
         const o = l.out[rang]; if (this.fait(o)) continue;
-        while (!this.stop && this.occupe()) { if (!this.pause) solder(); this.pause = true; await dors(5000); } this.pause = false; if (this.stop) return;
+        while (!this.stop && this.occupe()) { if (!this.pause) solder(); this.pause = true; await dors(5000); } this.pause = false; while (!this.stop && this.ecran()) await dors(300); if (this.stop) return;
         const t0 = Date.now();
         try { const r = await this.un(o, rang); this.classer(o.p, r.item); if (!r.item.m) this.minis.demander(r.item.id); if (r.nouveau || r.version) { E.copiees++; if (r.dossier) E.dates++; } else E.deja++; lot.push({ p: o.p, s: o.s, m: o.d, i: r.propre.id }); } catch (e) { if (GRAVES.includes(e.code)) throw e; E.erreurs.push(o.p); console.error('Reprise : un fichier non copié,', e.code || e.message); }
         E.fait++; E.octets -= o.s; if (lot.length >= 40) solder(); await dors(Math.min(3000, 20 + (Date.now() - t0) * 0.3)); // laisser le disque aux caméras

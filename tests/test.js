@@ -153,6 +153,11 @@ test('ancien dossier repris : copie intacte, albums, dates, arrêt, relance, mê
   await api('POST', 'import', { lancer: true, maintenant: true }); for (let k = 0; k < 200; k++) { const i = (await api('GET', 'import')).j; if (!i.actif && i.archives.find((x) => x.nom === 'g2.zip').finie) break; await dors(50); }
   const q = (await api('GET', 'liste')).j.albums.filter((a) => !a.z && /1986/.test(a.nom)); A.equal(q.length, 1, 'un seul album'); A.equal(q[0].ids.length, 2);
 });
+test('JPEG sans vignette : le petit carré d\'abord, l\'image d\'écran dès qu\'on l\'ouvre', async () => {
+  const f = path.join(SRC, 'grande.jpg'); sh('convert', '-size', '2400x1800', 'plasma:navy-gold', f); const r = await fetch(B + 'api/raccourci?nom=IMG_9301&date=2026-11-05T10:00:00', { method: 'POST', body: fs.readFileSync(f), headers: { 'x-cle': cle, 'content-type': 'image/jpeg' } }); A.equal(r.status, 200); const i = (await liste()).i['IMG_9301.jpg']; A.ok(!i.m);
+  let v = []; for (let k = 0; k < 100 && !v.length; k++) { v = (await api('POST', 'minis', { ids: [i.id] })).j.items; await dors(100); } A.equal(v[0].m, 1); const t = async (x) => { const g = await fetch(B + 'm/' + i.id + '/' + x, { headers: { cookie } }); A.equal(g.status, 200, x); const o = path.join(SRC, 'v-' + x + '.jpg'); fs.writeFileSync(o, Buffer.from(await g.arrayBuffer())); return sh('identify', '-format', '%wx%h', o).toString(); };
+  A.equal(await t('s'), '400x400'); A.equal(await t('m'), '1600x1200');
+});
 test('miniatures fabriquées pour tous les formats', async () => { for (let k = 0; k < 150; k++) { const l = Object.values((await liste()).i); if (l.every((i) => i.m)) break; await dors(200); } const l = Object.values((await liste()).i); l.forEach((i) => A.equal(i.m, 1, i.n)); const r = await fetch(B + 'm/' + l[0].id + '/s', { headers: { cookie } }); A.equal(r.headers.get('content-type'), 'image/jpeg'); });
 test('mettre à jour maintenant : demande posée au repos, jamais pendant une copie', async () => {
   const w = require('http').createServer((q, r) => r.end(JSON.stringify({ version: publiee }))).listen(18092, '127.0.0.1'), relance = async () => { await arreter(); await demarrer(); }, dem = path.join(MAJ, 'demande'), act = path.join(RAC, '.synchro', 'activite.json');
