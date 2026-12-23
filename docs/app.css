@@ -15,11 +15,12 @@ h1,h2,p{margin:0}
 #vue::-webkit-scrollbar,.rang::-webkit-scrollbar{display:none}
 #vue.avecbarre{padding-bottom:calc(118px + var(--bas))}
 .tete{display:flex;align-items:center;gap:2px;padding:8px 12px 0 16px;height:58px}
+.avatar{width:34px;height:34px;border-radius:17px;background:#12386e;color:#fff;display:flex;align-items:center;justify-content:center}
 .types{display:flex;gap:8px;padding:6px 16px 4px}.types button{min-height:44px;padding:0 16px;border:1px solid var(--trait);border-radius:12px;font-size:15px;font-weight:600}.types [aria-pressed=true]{background:var(--choisi);color:var(--surchoisi);border-color:transparent}
 .tete strong{flex:1;margin-left:9px;font-size:21px;font-weight:600;letter-spacing:-.01em}
 .tete img{width:30px;height:30px;border-radius:8px}
 .rond{width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:22px;position:relative}
-.nuage{color:var(--gris)}.nuage i{position:absolute;right:6px;top:7px;min-width:10px;height:10px;border-radius:5px;background:var(--bleu)}
+.nuage i{position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:7px;border:2px solid var(--fond);background:var(--bleu)}
 .retour{display:flex;align-items:center;gap:4px;padding:8px 6px 0;min-height:56px}
 .retour h1{flex:1;font-size:22px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rang{display:flex;align-items:flex-start;gap:10px;overflow-x:auto;padding:0 16px;scrollbar-width:none}
