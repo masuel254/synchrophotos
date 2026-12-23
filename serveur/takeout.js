@@ -51,6 +51,13 @@ class Takeout {
     let n = []; try { n = fs.readdirSync(this.dossier).filter((x) => /\.zip$/i.test(x)).sort(); } catch (e) {}
     return n.map((x) => { let s = null; try { s = fs.statSync(path.join(this.dossier, x)); } catch (e) { return null; } const z = this.finies[x], ok = z && z.s === s.size; return { nom: x, taille: s.size, copie: Date.now() - s.mtimeMs < 120000, finie: !!ok, photos: ok ? z.p : 0, erreurs: ok ? z.e : 0 }; }).filter(Boolean);
   }
+  // archive envoyée depuis l'iPhone : rangée ici, sans jamais en remplacer une autre
+  static propre(nom) { return path.basename(nfc(String(nom)).replace(/\\/g, '/')).replace(/[\x00-\x1f<>:"|?*]/g, '_').replace(/^\.+/, '').slice(-120) || 'archive.zip'; }
+  connue(nom, taille) { const n = Takeout.propre(nom), z = this.finies[n]; if (z && z.s === taille) return n; try { return fs.statSync(path.join(this.dossier, n)).size === taille ? n : null; } catch (e) { return null; } }
+  recevoir(tmp, nom) {
+    const n = Takeout.propre(nom), b = n.replace(/\.zip$/i, ''); let x = n; for (let k = 2; fs.existsSync(path.join(this.dossier, x)) || this.finies[x]; k++) x = b + ' (' + k + ').zip';
+    const f = path.join(this.dossier, x), t = Date.now() / 1000 - 600; fs.renameSync(tmp, f); fs.utimesSync(f, t, t); return x; // déjà complète : inutile d'attendre la fin d'une copie
+  }
   resume() { return Object.assign({}, this.etat, { actif: this.actif, archives: this.archives(), sansFiche: this.attente.size, libre: this.mag.libre() }); }
   demander(o) { this.etat.demande = !!o.lancer; this.etat.maintenant = !!o.maintenant; this.etat.message = ''; this.sauver(); this.tic(); }
   permis() { if (!this.etat.demande) return false; if (this.etat.maintenant) return true; const h = new Date().getHours(); return h >= 0 && h < 7; }

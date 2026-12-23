@@ -116,9 +116,10 @@ async function api(req, res, u, p) {
   if (p === 'liste' && M === 'GET') { const d = +u.searchParams.get('depuis') || 0; return oui({ rev: mag.rev, items: [...mag.items.values()].filter((i) => i.r > d).map(vue), albums: [...mag.albums.values()].filter((a) => a.r > d).map(vueA) }); }
 
   if (p === 'envoi' && M === 'POST') {
-    const o = await lireJson(req), taille = +o.taille; if (!meta.type(String(o.nom || ''))) throw new Refus(415, 'Ce type de fichier n\'est pas géré.'); if (!(taille > 0 && taille <= MAX)) throw new Refus(400, 'taille incorrecte');
-    const d = mag.connue(o.nom, { taille }); if (d && !d.z) { if (d.x) { mag.sortir(d); mag.ecrire([d]); } return oui({ deja: d.id }); }
-    place(taille); const id = sha([o.nom, taille, o.date].join('|')).slice(0, 32); fs.writeFileSync(path.join(ENV, id + '.json'), JSON.stringify({ nom: String(o.nom), taille, date: +o.date || null })); return oui({ envoi: id, recu: recu(id) });
+    const o = await lireJson(req), taille = +o.taille, zip = /\.zip$/i.test(String(o.nom || '')); if (!zip && !meta.type(String(o.nom || ''))) throw new Refus(415, 'Ce type de fichier n\'est pas géré.'); if (!(taille > 0 && taille <= MAX)) throw new Refus(400, 'taille incorrecte');
+    if (zip) { const a = imp.connue(o.nom, taille); if (a) return oui({ deja: a, archive: a }); }
+    const d = !zip && mag.connue(o.nom, { taille }); if (d && !d.z) { if (d.x) { mag.sortir(d); mag.ecrire([d]); } return oui({ deja: d.id }); }
+    place(taille); const id = sha([o.nom, taille, zip ? 'archive' : o.date].join('|')).slice(0, 32); fs.writeFileSync(path.join(ENV, id + '.json'), JSON.stringify({ nom: String(o.nom), taille, date: +o.date || null })); return oui({ envoi: id, recu: recu(id) });
   }
   if ((m = /^envoi\/([0-9a-f]{32})(\/fin)?$/.exec(p))) {
     const id = m[1], e = ficheE(id), f = path.join(ENV, id + '.bin'); if (occupes.has(id)) throw new Refus(409, 'envoi déjà en cours'); occupes.add(id);
@@ -126,6 +127,7 @@ async function api(req, res, u, p) {
       if (M === 'PUT' && !m[2]) { const pos = +u.searchParams.get('pos') || 0, r = recu(id); if (pos !== r) return json(req, res, { ok: false, recu: r }, 409); await ecrireFlux(req, f, pos, e.taille); return oui({ recu: recu(id) }); }
       if (M === 'POST' && m[2]) {
         if (recu(id) !== e.taille) return json(req, res, { ok: false, recu: recu(id) }, 409);
+        if (/\.zip$/i.test(e.nom)) { const a = imp.recevoir(f, e.nom); fs.rmSync(path.join(ENV, id + '.json'), { force: true }); return oui({ archive: a }); }
         const r = await mag.ranger(f, e.nom, { q: 'appli', tf: e.date ? meta.murale(e.date) : null, restaurer: true }); fs.rmSync(path.join(ENV, id + '.json'), { force: true });
         if (!r.item.m) setTimeout(() => minis.demander(r.item.id), 20000); // l'iPhone envoie ses miniatures juste après
         derniere('appli', r.nouveau); return oui({ item: vue(r.item), nouveau: r.nouveau });
