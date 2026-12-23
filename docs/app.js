@@ -139,7 +139,12 @@ function route() {
   if (R.cle) R.pos[R.cle] = V.scrollTop; S.ids.clear(); S.mode = false; if (S.vers && m[1] !== 'photos') S.vers = null; if (G) G.fin(); if (carteL) { carteL.remove(); carteL = null; } if (R.quitter) { R.quitter(); R.quitter = null; }
   R.nom = VUES[m[1]] ? m[1] : 'photos'; R.arg = m[2] || ''; R.cle = h; R.prof = history.state?.p ?? ((R.prof || 0) + (R.vu ? 1 : 0)); R.vu = true; try { history.replaceState({ p: R.prof }, ''); } catch (e) {} afficher(R.pos[h] || 0);
 }
-function afficher(y) { barre(null); V.className = ''; VUES[R.nom](R.arg); V.scrollTop = y; barreSel(); poignee(); }
+// La barre du haut est sortie de la partie qui défile : toujours visible, et nette (iOS floute ce qui défile sous l'heure).
+const EN = $('#entete');
+function entete() { const h = V.firstElementChild; if (h && h.matches('.tete, .retour, .collant')) { EN.replaceChildren(h); EN.hidden = false; } else { EN.replaceChildren(); EN.hidden = true; } V.style.top = EN.offsetHeight + 'px'; obsV.takeRecords(); }
+const obsV = new MutationObserver((l) => { if (l.some((m) => m.addedNodes.length)) entete(); }); obsV.observe(V, { childList: true });
+new ResizeObserver(() => { V.style.top = EN.offsetHeight + 'px'; }).observe(EN);
+function afficher(y) { barre(null); V.className = ''; VUES[R.nom](R.arg); entete(); V.scrollTop = y; barreSel(); poignee(); }
 function rafraichir() { if (!R.vu || L || montage.ouvert() || !$('#feuille').hidden) { R.sale = true; return; } R.sale = false; if (['photos', 'collections', 'album', 'tri', 'videos'].includes(R.nom)) { if (G) G.fin(); const y = V.scrollTop; afficher(y); } }
 addEventListener('hashchange', route);
 
@@ -260,10 +265,11 @@ async function reglages() {
 // ---------- Poignée de défilement rapide ----------
 let tP, tire = false; const PO = $('#poignee');
 function poignee() { const on = G && G.defil === V && V.scrollHeight > V.clientHeight * 4 && ['photos', 'tri', 'lieu', 'annee'].includes(R.nom); PO.hidden = !on; if (on) placer(); }
-function placer() { const m = V.scrollHeight - V.clientHeight, h = innerHeight - 260; PO.style.transform = `translateY(${110 + (m ? V.scrollTop / m : 0) * h}px)`; }
+const hautP = () => Math.max(110, EN.offsetHeight + 10); // la poignée commence sous la barre
+function placer() { const m = V.scrollHeight - V.clientHeight, h = innerHeight - 150 - hautP(); PO.style.transform = `translateY(${hautP() + (m ? V.scrollTop / m : 0) * h}px)`; }
 V.addEventListener('scroll', () => { if (PO.hidden) return; placer(); PO.classList.add('vu'); clearTimeout(tP); if (!tire) tP = setTimeout(() => PO.classList.remove('vu'), 1400); }, { passive: true });
 PO.addEventListener('pointerdown', (e) => { tire = true; PO.setPointerCapture(e.pointerId); $('#bulle').hidden = false; clearTimeout(tP); bouge(e); });
-const bouge = (e) => { if (!tire || !G) return; const p = Math.max(0, Math.min(1, (e.clientY - 134) / (innerHeight - 260))); V.scrollTop = p * (V.scrollHeight - V.clientHeight); const t = G.date(80); if (t) $('#bulle').textContent = fMois(t); };
+const bouge = (e) => { if (!tire || !G) return; const p = Math.max(0, Math.min(1, (e.clientY - hautP() - 24) / (innerHeight - 150 - hautP()))); V.scrollTop = p * (V.scrollHeight - V.clientHeight); const t = G.date(80); if (t) $('#bulle').textContent = fMois(t); };
 PO.addEventListener('pointermove', bouge); ['pointerup', 'pointercancel'].forEach((n) => PO.addEventListener(n, () => { tire = false; $('#bulle').hidden = true; tP = setTimeout(() => PO.classList.remove('vu'), 1400); }));
 
 // ---------- Photo ouverte ----------

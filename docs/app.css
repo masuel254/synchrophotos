@@ -11,6 +11,7 @@ svg.i{width:24px;height:24px;flex:none;display:block;fill:none;stroke:currentCol
 svg.plein{fill:currentColor}
 h1,h2,p{margin:0}
 #vue{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding-top:var(--haut);scrollbar-width:none}
+#entete{position:fixed;left:0;right:0;top:0;z-index:4;padding:var(--haut) 0 6px;background:var(--fond)}#entete:not([hidden])+#vue{padding-top:0}
 #vue::-webkit-scrollbar,.rang::-webkit-scrollbar{display:none}
 #vue.avecbarre{padding-bottom:calc(118px + var(--bas))}
 .tete{display:flex;align-items:center;gap:2px;padding:8px 12px 0 16px;height:58px}
