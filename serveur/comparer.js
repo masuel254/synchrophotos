@@ -47,7 +47,7 @@ class Comparer {
     const j = this.mag.items.get(o.h); if (j && !j.z && !j.x) return { c: 'i', i: j };
     if (!o.t) return { c: 'a' };
     for (const id of this.mag.noms.get(Magasin.cle(path.basename(o.p).normalize('NFC'))) || []) {
-      const i = this.mag.items.get(id); if (!i || i.z || i.x || i.dn || i.t !== o.t || i.k !== meta.type(o.p)) continue;
+      const i = this.mag.items.get(id); if (!i || i.z || i.x || i.vd || i.dn || i.t !== o.t || i.k !== meta.type(o.p)) continue;
       if (i.k === 'v') { if (o.u && i.d && Math.abs(o.u - i.d) < 0.5) return { c: 's', i, moins: i.s < o.s * 0.95 }; continue; }
       const a = o.w, b = await this.dim(i); if (!a || !b) continue;
       const A = Math.max(...a) / Math.min(...a), B = Math.max(...b) / Math.min(...b); if (Math.abs(A - B) > 0.02) continue; // recadrée : ce n'est plus la même
@@ -68,7 +68,7 @@ class Comparer {
     Object.keys(this.autres).forEach(dos);
     for (const p of this.vus) {
       const o = this.lus.get(p); if (!o) continue; const x = p.indexOf('/'), d = dos(x < 0 ? '' : p.slice(0, x)), v = await this.juger(o); d.n++; d[v.c]++; if (v.moins) d.moins++;
-      if (v.c === 'a' || v.c === 'e') { if (d.absentes.length < 300) d.absentes.push(p.slice(x + 1)); } else (de.get(v.i.id) || []).forEach((a) => d.al.set(a, (d.al.get(a) || 0) + 1));
+      if (v.c === 'a' || v.c === 'e') { if (d.absentes.length < 300) d.absentes.push(p.slice(x + 1)); } else (de.get(this.mag.versions.principale(v.i).id) || []).forEach((a) => d.al.set(a, (d.al.get(a) || 0) + 1));
     }
     const parNom = new Map(); for (const a of this.mag.albums.values()) if (!a.z && nu(a.nom) && !parNom.has(nu(a.nom))) parNom.set(nu(a.nom), a);
     return [...g.values()].map(({ al, ...d }) => { // l'album du même nom, sinon celui où sont le plus de photos du dossier

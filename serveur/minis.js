@@ -5,7 +5,7 @@ const fs = require('fs'), path = require('path'), { execFile } = require('child_
 const lancer = (c, a, t) => new Promise((ok) => execFile('nice', ['-n', '19', c, ...a], { timeout: t || 60000 }, (e) => ok(!e)));
 class Minis {
   constructor(mag) { this.mag = mag; this.file = []; this.vus = new Set(); this.actif = false; }
-  manquantes() { for (const i of this.mag.items.values()) if (!i.z && !i.m) this.demander(i.id); }
+  manquantes() { for (const i of this.mag.items.values()) if (!i.z && !i.m && !i.vd) this.demander(i.id); }
   demander(id, vite) { if (this.vus.has(id)) { if (vite) { const k = this.file.indexOf(id); if (k > 0) { this.file.splice(k, 1); this.file.unshift(id); } } } else { this.vus.add(id); if (vite) this.file.unshift(id); else this.file.push(id); } this.tourner(); }
   async tourner() {
     if (this.actif) return; this.actif = true;

@@ -104,9 +104,9 @@ class Takeout {
         const h = crypto.createHash('sha256'), out = await fsp.open(tmp, 'w');
         try { for await (const b of await zip.ouvrir(f, e)) { h.update(b); await out.write(b); } await out.sync(); } finally { await out.close(); }
         const fi = this.fiche(e.d, e.b), d = fi ? fi.d : {};
-        const r = await this.mag.ranger(tmp, this.nom(e.b, d), { h: h.digest('hex'), q: 'google', t: d.t ? meta.murale(d.t * 1000) : null, la: d.la, lo: d.lo, ds: d.ds, f: d.f, lv: fi && fi.live });
+        const r = await this.mag.ranger(tmp, this.nom(e.b, d), { h: h.digest('hex'), q: 'google', t: d.t ? meta.murale(d.t * 1000) : null, la: d.la, lo: d.lo, ds: d.ds, f: d.f, titre: d.n, lv: fi && fi.live });
         this.classer(e.d, r.item); if (!r.item.m) this.minis.demander(r.item.id);
-        aNoter.push({ k: 'm', e: cle, i: r.item.id, a: fi ? undefined : e.d }); if (aNoter.length >= 40) solder();
+        aNoter.push({ k: 'm', e: cle, i: r.propre.id, a: fi ? undefined : e.d }); if (aNoter.length >= 40) solder();
       } catch (x) { fs.rmSync(tmp, { force: true }); if (['ENOSPC', 'EIO', 'EROFS', 'ENOTCONN', 'ESTALE'].includes(x.code)) throw Object.assign(x, { stop: true }); err++; console.error('Import :', cle, x.message); }
       await new Promise((r) => setTimeout(r, Math.min(3000, 20 + (Date.now() - t0) * 0.5))); // laisser le disque aux caméras
     }
@@ -115,7 +115,7 @@ class Takeout {
     for (const [e, w] of [...this.attente]) {
       const b = e.slice(e.lastIndexOf('/') + 1), fi = this.fiche(w.dos, b); if (!fi) continue;
       const i = this.mag.items.get(w.id), d = fi.d;
-      if (i && !i.z) { let ch = false; if (i.dn && d.t) { i.t = meta.murale(d.t * 1000); delete i.dn; ch = true; } if (i.la === undefined && d.la !== undefined) { this.mag.lieu(i, d.la, d.lo); ch = true; } if (d.ds && !i.ds) { i.ds = d.ds; ch = true; } if (d.f && !i.f) { i.f = 1; ch = true; } if (fi.live && !i.lv) { i.lv = 1; ch = true; } if (ch) this.mag.ecrire([i]); }
+      if (i && !i.z) { let ch = false; if (i.dn && d.t) { i.t = meta.murale(d.t * 1000); delete i.dn; ch = true; } if (i.la === undefined && d.la !== undefined) { this.mag.lieu(i, d.la, d.lo); ch = true; } if (d.ds && !i.ds) { i.ds = d.ds; ch = true; } if (d.f && !i.f) { i.f = 1; ch = true; } if (fi.live && !i.lv) { i.lv = 1; ch = true; } const pr = this.mag.versions.principale(i), e = ch ? [i] : []; if (pr !== i && !pr.z && this.mag.versions.completer(pr, i)) e.push(pr); if (e.length) this.mag.ecrire(e); }
       this.noter([{ k: 'r', e }]);
     }
     this.noter([{ k: 'z', n: a.nom, s: a.taille, p: med.length, e: err }]);

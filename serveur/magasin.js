@@ -2,7 +2,7 @@
 // Les photos restent de simples fichiers rangés par année et par mois : lisibles sans cette appli.
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const meta = require('./meta'), lieux = require('./lieux');
+const meta = require('./meta'), lieux = require('./lieux'), { Versions } = require('./versions');
 
 class Magasin {
   constructor(racine) {
@@ -10,7 +10,7 @@ class Magasin {
     this.tmp = path.join(this.prive, 'tmp'); this.mini = path.join(this.prive, 'mini'); this.fichier = path.join(this.prive, 'catalogue.jsonl');
     this.items = new Map(); this.albums = new Map(); this.rev = 0; this.noms = new Map(); this.verrou = Promise.resolve();
     [this.prive, this.tmp, this.mini, path.join(racine, 'Photos'), path.join(racine, 'Corbeille')].forEach((d) => fs.mkdirSync(d, { recursive: true }));
-    this.charger();
+    this.charger(); this.versions = new Versions(this);
   }
   charger() {
     let t = ''; try { t = fs.readFileSync(this.fichier, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
@@ -35,7 +35,7 @@ class Magasin {
     }
     for (const i of this.items.values()) this.indexer(i);
   }
-  indexer(i) { const k = Magasin.cle(i.n); const l = this.noms.get(k); if (!l) this.noms.set(k, [i.id]); else if (!l.includes(i.id)) l.push(i.id); }
+  indexer(i) { for (const n of [i.n, i.tn]) { if (!n) continue; const k = Magasin.cle(n), l = this.noms.get(k); if (!l) this.noms.set(k, [i.id]); else if (!l.includes(i.id)) l.push(i.id); } }
   static cle(n) { return String(n).normalize('NFC').toLowerCase().replace(/\.[a-z0-9]{2,5}$/, ''); }
   ecrire(objs) { // objets déjà modifiés : nouvelle révision, puis écriture en une fois
     if (!objs.length) return;
@@ -57,6 +57,7 @@ class Magasin {
   connue(nom, { taille, t } = {}) {
     return (this.noms.get(Magasin.cle(nom)) || []).map((id) => this.items.get(id)).find((i) => i && ((taille && i.s === taille) || (t && Math.abs(i.t - t) < 61000))) || null;
   }
+  // Rend « item » (la photo affichée), « propre » (la fiche de ce fichier précis, parfois une version cachée) et « nouveau ».
   // Range un fichier déjà copié dans .synchro/tmp. « q » : provenance ; « sup » : ce que l'on sait déjà (export Google).
   ranger(tmp, nom, sup) { const p = this.verrou.then(() => this._ranger(tmp, nom, sup || {})); this.verrou = p.catch(() => {}); return p; }
   async _ranger(tmp, nom, sup) {
@@ -71,18 +72,25 @@ class Magasin {
       if (i.la === undefined && sup.la !== undefined) { this.lieu(i, sup.la, sup.lo); ch = true; }
       if (i.dn && sup.t) { i.t = sup.t; delete i.dn; ch = true; }
       if (i.lv && !sup.lv) { delete i.lv; ch = true; }
-      if (ch) this.ecrire([i]);
-      return { item: i, nouveau: false };
+      const pr = this.versions.principale(i), e = ch ? [i] : []; if (pr !== i) { if (this.versions.completer(pr, i)) e.push(pr); }
+      if (sup.restaurer) [pr, ...this.versions.autres(pr)].forEach((x) => { if (x.x) { this.sortir(x); if (!e.includes(x)) e.push(x); } });
+      if (e.length) this.ecrire(e);
+      return { item: pr, propre: i, nouveau: false };
     }
     const m = await meta.lire(tmp, nom), it = { id, n: nom, k, s, q: sup.q || 'appli' };
     let t = m.t || sup.t || meta.dateNom(nom); if (!t) { t = sup.tf || meta.murale(Date.now()); it.dn = 1; } // date incertaine
     it.t = t; if (m.d) it.d = m.d; if (m.ap) it.ap = m.ap;
     const g = m.la !== undefined ? m : sup; if (g.la !== undefined) this.lieu(it, g.la, g.lo);
+    if (sup.titre && Magasin.cle(sup.titre) !== Magasin.cle(nom)) it.tn = String(sup.titre).slice(0, 200);
     if (sup.ds) it.ds = String(sup.ds).slice(0, 2000); if (sup.f) it.f = 1; if (sup.lv) it.lv = 1;
     const d = new Date(t), an = String(d.getUTCFullYear()), mo = an + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
     it.p = await this.placer(tmp, path.join('Photos', an, mo), nom, s, h);
     this.items.set(id, it); this.indexer(it); this.ecrire([it]);
-    return { item: it, nouveau: true };
+    try {
+      const d = await this.versions.chercher(it, [nom, it.tn].filter(Boolean).map(Magasin.cle));
+      if (d && this.items.get(d.i.id) === d.i && !d.i.x && !d.i.z && !d.i.vd && !it.x && !it.z) { this.ecrire(this.versions.reunir(d.mieux ? it : d.i, d.mieux ? d.i : it)); return { item: d.mieux ? it : d.i, propre: it, nouveau: !!d.mieux, version: true }; }
+    } catch (e) { console.error('Versions :', e.message); } // en cas de souci, les deux photos restent affichées
+    return { item: it, propre: it, nouveau: true };
   }
   lieu(i, la, lo) { i.la = la; i.lo = lo; const l = lieux.chercher(la, lo); if (l) { i.v = l.v; i.c = l.c; } }
   async placer(tmp, dos, nom, s, h) {
@@ -106,7 +114,7 @@ class Magasin {
   effacer(i) { // seulement depuis la corbeille ; on garde le nom et la date pour ne pas la renvoyer la nuit suivante
     if (!i.x || i.z) return;
     fs.rmSync(this.chemin(i), { force: true }); ['s', 'm'].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true }));
-    i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap'].forEach((k) => delete i[k]);
+    i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv'].forEach((k) => delete i[k]);
   }
   album(nom) { const a = { album: 1, id: 'a' + crypto.randomBytes(6).toString('hex'), nom: String(nom).trim().slice(0, 100) || 'Sans titre', ids: [], cree: Date.now() }; this.albums.set(a.id, a); return a; }
 }

@@ -72,6 +72,24 @@ test('archive envoyée depuis l\'iPhone : coupure, reprise, puis import', async 
   const g = path.join(D, 'g.zip'); fs.writeFileSync(g, 'autre contenu'); A.equal((await envoyer(g, '../takeout-iphone.zip')).j.archive, 'takeout-iphone (2).zip'); A.deepEqual(fs.readFileSync(path.join(RAC, 'Import Google/takeout-iphone.zip')), fs.readFileSync(f));
   await api('POST', 'import', { lancer: true, maintenant: true }); let l; for (let k = 0; k < 100; k++) { l = await liste(); if (l.a['Balade']) break; await dors(100); } A.deepEqual(l.a['Balade'].ids, [l.i['Z1.jpg'].id]);
 });
+test('même photo de l\'iPhone et de Google : une seule affichée, la meilleure, rien d\'effacé', async () => {
+  const E = path.join(D, 'ver'), mk = (n) => { const f = path.join(E, n); fs.mkdirSync(path.dirname(f), { recursive: true }); return f; }, date = (f, d) => { sh('exiftool', '-q', '-overwrite_original', '-DateTimeOriginal=' + d, f); return f; }, d = '2026:12:01 10:00:00';
+  const n = [1, 2, 3, 4, 5].map((k) => date(photo('W' + k + '.JPG', ['red-blue', 'green-yellow', 'pink-navy', 'gold-blue', 'cyan-brown'][k - 1]), d)), g = 'Takeout/Google Photos/Photos de 2026/', al = 'Takeout/Google Photos/Marché/', petit = (a, b) => sh('convert', a, '-resize', '60%', '-quality', '65', b);
+  petit(n[0], mk(g + 'W1.JPG')); fs.copyFileSync(mk(g + 'W1.JPG'), mk(al + 'W1.JPG')); fs.writeFileSync(mk(g + 'W1.JPG.json'), JSON.stringify({ title: 'W1.JPG', photoTakenTime: { timestamp: '1796112000' }, geoData: { latitude: 50.63, longitude: 3.06 }, favorited: true }));
+  sh('convert', n[1], '-modulate', '115', mk(g + 'W2.JPG')); // retouchée
+  petit(n[2], mk(g + 'W3.JPG')); date(mk(g + 'W3.JPG'), '2026:12:01 10:00:01'); // une seconde après
+  petit(n[3], mk('reduit/W4.JPG')); fs.copyFileSync(n[3], mk(al + 'W4(1).JPG')); fs.writeFileSync(mk(al + 'W4.JPG(1).json'), JSON.stringify({ title: 'W4.JPG', photoTakenTime: { timestamp: '1796112000' } })); // Google a la meilleure, renommée (1)
+  sh('convert', n[4], '-gravity', 'center', '-crop', '95%x95%+0+0', '+repage', mk(g + 'W5.JPG')); // recadrée, mêmes proportions
+  const ids = []; for (const f of [n[0], n[1], n[2], mk('reduit/W4.JPG'), n[4]]) ids.push((await envoyer(f, path.basename(f))).j.item.id); await api('POST', 'albums', { nom: 'Mes envois', ajouter: [ids[3]] });
+  execFileSync('zip', ['-q', '-r', path.join(D, 'ver.zip'), 'Takeout'], { cwd: E }); await envoyer(path.join(D, 'ver.zip'), 'ver.zip'); await api('POST', 'import', { lancer: true, maintenant: true }); const fini = async () => { for (let k = 0; k < 300; k++) { const r = (await api('GET', 'import')).j; if (r.archives.find((x) => x.nom === 'ver.zip').finie && !r.actif) return; await dors(100); } throw new Error('import bloqué ' + journal); }; await fini();
+  const tout = async () => (await api('GET', 'liste')).j.items.filter((i) => !i.z), nb = (l, k) => l.filter((i) => new RegExp('^W' + k + '[.(]').test(i.n)), verif = async () => {
+    const l = await tout(), a = (await liste()).a; A.deepEqual([1, 2, 3, 4, 5].map((k) => nb(l, k).length), [1, 2, 2, 1, 2], 'compressées réunies ; retouchée, rafale et recadrée à part');
+    const w1 = nb(l, 1)[0], w4 = nb(l, 4)[0]; A.equal(w1.id, ids[0], 'l\'original de l\'iPhone reste affiché'); A.equal(w1.v, 'Lille'); A.equal(w1.f, 1); A.equal(w1.vs.length, 1); A.notEqual(w4.id, ids[3], 'la meilleure version vient de Google'); A.deepEqual([...a['Marché'].ids].sort(), [w1.id, w4.id].sort()); A.deepEqual(a['Mes envois'].ids, [w4.id]); return [w1, w4];
+  };
+  const [w1, w4] = await verif(), compte = () => sh('find', path.join(RAC, 'Photos/2026/2026-12'), '-name', 'W*').toString().trim().split('\n').length; A.equal(compte(), 10, 'tous les fichiers sont gardés'); await arreter(); await demarrer(); await verif();
+  A.equal((await envoyer(mk('reduit/W4.JPG'), 'W4.JPG')).j.deja, w4.id); await api('POST', 'photos', { ids: [w1.id], action: 'corbeille' }); A.equal(compte(), 8); A.equal(nb(await tout(), 1).length, 1); await api('POST', 'photos', { ids: [w1.id], action: 'restaurer' }); A.equal(compte(), 10); await verif();
+  await api('POST', 'photos', { ids: [w1.id], action: 'separer' }); A.equal(nb(await tout(), 1).length, 2);
+});
 test('comparaison avec un ancien dossier : lecture seule, au doute on garde', async () => {
   const V = path.join(D, 'Photos'), met = (d, n, f) => { fs.mkdirSync(path.join(V, d), { recursive: true }); fs.copyFileSync(f, path.join(V, d, n)); }, X = (d) => ['-DateTimeOriginal=' + d], a = '2009 - Sortie', b = '2010-08 - Mer';
   const o1 = photo('V1.JPG', 'red-blue', X('2009:05:01 10:00:00')), o2 = photo('V2.JPG', 'green-blue', X('2009:05:01 10:01:00')), o3 = photo('V3.JPG', 'red-green', X('2009:05:01 10:02:00')), o4 = photo('V4.JPG', 'gold-navy', X('2010:08:01 10:00:00')), o5 = photo('V5.JPG', 'pink-tan');
