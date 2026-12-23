@@ -20,7 +20,14 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 NEUVE=$(curl -fsSL --max-time 30 "$VER" | tr -d ' \n'); [ -n "$NEUVE" ] || fin "version illisible"
 ICI=$(tr -d ' \n' < $OPT/appli/version.json 2>/dev/null)
 CHANGE=0
+# Une copie de l'iPhone est en cours ? On ne coupe rien : nouvel essai dans un quart d'heure.
+occupe() {
+  local P="$MNT/SynchroPhotos/.synchro"
+  if [ -f "$P/activite.json" ]; then [ -n "$(find "$P/activite.json" -mmin -5 2>/dev/null)" ]
+  else [ -n "$(find "$P/reglages.json" -mmin -5 2>/dev/null)" ] || grep -qi "0100007F:$(printf %04X $PORT) [0-9A-F]*:[0-9A-F]* 01 " /proc/net/tcp; fi   # versions sans suivi : une connexion ouverte suffit
+}
 if [ "$NEUVE" != "$ICI" ]; then
+  if [ -d $OPT ] && occupe; then fin "copie en cours, mise à jour reportée"; fi
   # miniatures des photos (JPEG et HEIC de l'iPhone)
   if ! command -v vipsthumbnail >/dev/null; then
     [ "$(df -Pm "$Z/" | awk 'NR==2{print $4}')" -gt 1200 ] || fin "pas assez de place dans la machine virtuelle"

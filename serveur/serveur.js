@@ -2,13 +2,13 @@
 // Caddy fait le HTTPS devant. Rien n'est lisible sans mot de passe, sauf l'appli elle-même (vide).
 'use strict';
 const http = require('http'), fs = require('fs'), fsp = require('fs/promises'), path = require('path'), crypto = require('crypto'), zlib = require('zlib');
-const { Magasin } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), { Comparer } = require('./comparer'), meta = require('./meta');
+const { Magasin } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), { Comparer } = require('./comparer'), { Suivi } = require('./suivi'), meta = require('./meta');
 
 const RACINE = process.env.SP_DOSSIER, PORT = +process.env.SP_PORT || 8091, BASE = (process.env.SP_BASE || '/photos').replace(/\/$/, ''), RESERVE = (+process.env.SP_RESERVE_GO || 50) * 1e9;
 const ADRESSE = process.env.SP_ADRESSE || '', APPLI = [path.join(__dirname, '..', 'appli'), path.join(__dirname, '..', 'docs')].find((d) => fs.existsSync(d)) || '', MAX = 60e9;
 if (!RACINE || !fs.existsSync(path.join(RACINE, '.synchro', 'disque'))) { console.error('Disque de la Freebox absent : on attend.'); process.exit(1); } // jamais d'écriture à côté du disque
 const ORIGINE = process.env.SP_ORIGINE || '', LIEN = process.env.SP_LIEN || ''; // l'appli publiée sur GitHub : seule autre page autorisée à parler à ce serveur
-const mag = new Magasin(RACINE), minis = new Minis(mag), imp = new Takeout(mag, minis, { reserve: RESERVE }), comp = new Comparer(mag, path.join(path.dirname(path.resolve(RACINE)), 'Photos'));
+const mag = new Magasin(RACINE), minis = new Minis(mag), imp = new Takeout(mag, minis, { reserve: RESERVE }), comp = new Comparer(mag, path.join(path.dirname(path.resolve(RACINE)), 'Photos')), suivi = new Suivi(mag.prive);
 
 // ---------- Réglages et mot de passe ----------
 const REGF = path.join(mag.prive, 'reglages.json'); let R = {}; try { R = JSON.parse(fs.readFileSync(REGF, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
@@ -86,15 +86,17 @@ async function api(req, res, u, p) {
     if (!egal(sha(req.headers['x-cle'] || u.searchParams.get('cle') || ''), sha(R.cle))) { rate(ip); throw new Refus(401, 'clé refusée'); }
     const nom = path.basename(String(req.headers['x-nom'] ? decodeURIComponent(req.headers['x-nom']) : u.searchParams.get('nom') || '')), t = dateIso(u.searchParams.get('date'));
     if (M === 'GET') { // « deja » ou « envoyer », en texte simple pour le raccourci
-      const i = nom && mag.dejaRaccourci(nom, t, /\d\d:\d\d:\d\d/.test(u.searchParams.get('date') || '')); res.writeHead(200, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, SUR)); return res.end(i ? 'deja' : 'envoyer'); }
+      suivi.total(u.searchParams.get('total')); const i = nom && mag.dejaRaccourci(nom, t, /\d\d:\d\d:\d\d/.test(u.searchParams.get('date') || '')); if (nom) suivi.verifier(nom + '|' + t, !!i); res.writeHead(200, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, SUR)); return res.end(i ? 'deja' : 'envoyer'); }
     if (M !== 'POST') throw new Refus(405, 'non');
+    suivi.debutEnvoi(); let bilan = null; try {
     place(+req.headers['content-length'] || 0);
     const tmp = path.join(mag.tmp, 'rac-' + alea(9)), ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase(); let n;
     try { n = await ecrireFlux(req, tmp, 0, MAX); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
     if (req.headers['content-length'] && n !== +req.headers['content-length']) { fs.rmSync(tmp, { force: true }); throw new Refus(400, 'envoi coupé'); }
     const ext = Object.entries({ '.heic': 'image/heic', '.jpg': 'image/jpeg', '.png': 'image/png', '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.gif': 'image/gif' }).find((x) => x[1] === ct);
     const vrai = signature(tmp) || (ext && ext[0]) || ''; let f = nom || 'photo'; if (!meta.type(f)) f += vrai || '.jpg';
-    const r = await mag.ranger(tmp, f, { q: 'raccourci', t, rk: t || undefined }); if (!r.item.m) minis.demander(r.item.id); derniere('raccourci', r.nouveau); return oui({ nouveau: r.nouveau });
+    const r = await mag.ranger(tmp, f, { q: 'raccourci', t, rk: t || undefined }); bilan = r; if (!r.item.m) minis.demander(r.item.id); derniere('raccourci', r.nouveau); return oui({ nouveau: r.nouveau });
+    } finally { suivi.finEnvoi(bilan); }
   }
   if (M !== 'GET' && M !== 'HEAD' && req.headers['x-sp'] !== '1') throw new Refus(403, 'demande refusée'); // aucune autre page web ne peut agir à notre place
 
@@ -157,6 +159,7 @@ async function api(req, res, u, p) {
   if (p === 'minis' && M === 'POST') { const o = await lireJson(req), ids = (Array.isArray(o.ids) ? o.ids : []).slice(0, 100).map(String); minis.devant(ids); return oui({ items: ids.map((x) => mag.items.get(x)).filter((i) => i && !i.z && !i.vd && i.m).map(vue) }); } // vignettes attendues à l'écran
   if (p === 'import' && M === 'GET') return oui(imp.resume());
   if (p === 'import' && M === 'POST') { const o = await lireJson(req); if (o.supprimer) imp.supprimer(String(o.supprimer)); else imp.demander(o); return oui(imp.resume()); }
+  if (p === 'suivi' && M === 'GET') return oui(suivi.resume());
   if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0, x = 0, vd = 0, ill = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) { vd++; continue; } if (i.x) { x++; continue; } if (i.m === 2) ill++; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ corbeille: x, versions: vd, illisibles: ill, photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif ? 1 : 0), dernier: R.dernier || {}, cle: R.cle, version: VERSION }); }
   if (p === 'cle' && M === 'POST') { R.cle = alea(24); sauverR(); return oui({ cle: R.cle }); }
   throw new Refus(404, 'inconnu');
@@ -193,4 +196,4 @@ const serveur = http.createServer(async (req, res) => {
 serveur.requestTimeout = 0; serveur.headersTimeout = 60000; serveur.keepAliveTimeout = 65000;
 serveur.listen(PORT, '127.0.0.1', () => { console.log('SynchroPhotos ' + VERSION + ' : ' + mag.items.size + ' éléments, port ' + PORT); menage(); setTimeout(() => minis.manquantes(), 5000); });
 setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setTimeout(() => imp.tic(), 10e3);
-process.on('SIGTERM', () => { sauverR(); process.exit(0); });
+process.on('SIGTERM', () => { suivi.sauver(); sauverR(); process.exit(0); });
