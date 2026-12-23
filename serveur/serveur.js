@@ -100,6 +100,13 @@ async function api(req, res, u, p) {
     if (M === 'GET') { // « deja » ou « envoyer », en texte simple pour le raccourci
       suivi.total(u.searchParams.get('total')); const i = nom && mag.dejaRaccourci(nom, { cle: trace, t, precise: /\d:\d\d:\d\d/.test(brut), rang: suivi.rang(nom + '|' + brut) }); if (nom) suivi.verifier(nom + '|' + brut, !!i); res.writeHead(200, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, SUR)); return res.end(i ? 'deja' : 'envoyer'); }
     if (M !== 'POST') throw new Refus(405, 'non');
+    if (u.searchParams.has('liste')) { // une seule question pour toute la liste : noms et dates, un par ligne. Réponse : les numéros des photos à envoyer (la première est 1), ou « rien »
+      let o = {}; try { o = JSON.parse((await corps(req, 8e6)).toString('utf8')) || {}; } catch (e) { if (e instanceof Refus) throw e; throw new Refus(400, 'liste illisible'); }
+      const lignes = (x) => (Array.isArray(x) ? x : String(x || '').split(/\r\n|\r|\n/)).map((y) => String(y).trim()).filter(Boolean), N = lignes(o.noms).map((x) => path.basename(x)), D = lignes(o.dates).map((x) => x.slice(0, 60)), vus = new Map(), env = [];
+      if (!N.length || N.length !== D.length) throw new Refus(400, 'liste incomplète : ' + N.length + ' noms, ' + D.length + ' dates'); // au moindre décalage, on ne devine pas
+      N.forEach((nom, k) => { const c = nom + '|' + D[k], rang = (vus.get(c) || 0) + 1, t = dateIso(D[k]); vus.set(c, rang); if (!mag.dejaRaccourci(nom, { cle: t || (/\d/.test(D[k]) ? D[k] : undefined), t, precise: /\d:\d\d:\d\d/.test(D[k]), rang })) env.push(k + 1); });
+      suivi.liste(N.length, env.length); derniere('raccourci', false); res.writeHead(200, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, SUR)); return res.end(env.length ? env.join('\n') : 'rien');
+    }
     suivi.debutEnvoi(); let bilan = null; const t0 = Date.now(), mes = {}; try {
     place(+req.headers['content-length'] || 0);
     const tmp = path.join(mag.tmp, 'rac-' + alea(9)), ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase(); let n;

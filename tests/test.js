@@ -114,6 +114,14 @@ test('raccourci : une photo différente n\'est jamais sautée', async () => {
   for (const x of ['2026-12-11T18:05:10+01:00', '2025-12-11T18:04:30+01:00', '11 déc. 2026 à 18:07', '']) A.equal(await g3(x), 'envoyer', x);
   await q('POST', 'nom=IMG_7004&date=hier%2012', fs.readFileSync(photo('q6.jpg', 'tan-black'))); A.equal(await q('GET', 'nom=IMG_7004&date=hier%2012'), 'deja', 'date illisible : même texte, même photo');
 });
+test('raccourci rapide : une question pour toute la liste, dans l\'ordre, sans rien sauter', async () => {
+  const q = (p, o, h) => fetch(B + 'api/raccourci?' + p, { method: 'POST', body: o, headers: Object.assign({ 'x-cle': cle }, h) }), d = (k) => '2026-11-0' + k + 'T10:00:00+01:00', L = async (n, x) => { const r = await q('liste=1', JSON.stringify({ noms: n.join('\n'), dates: x.join('\n') })); return [r.status, await r.text()]; }, S = async () => (await api('GET', 'suivi')).j.copie;
+  const noms = ['IMG_9101', 'IMG_9102', 'image', 'image'], dates = [d(1), d(2), d(3), d(3)]; A.deepEqual(await L(noms, dates), [200, '1\n2\n3\n4']); let s = await S(); A.deepEqual([s.total, s.verifiees, s.encours], [4, 0, true]);
+  const env = (n, x, c) => q('nom=' + n + '&date=' + encodeURIComponent(x), fs.readFileSync(photo('l' + c + '.jpg', c)), { 'content-type': 'image/jpeg' }); await env('IMG_9102', d(2), 'red-gold'); await env('image', d(3), 'navy-gold');
+  s = await S(); A.deepEqual([s.verifiees, s.envoyees], [2, 2]); A.deepEqual(await L(noms, dates), [200, '1\n4'], 'les deux photos de même nom et même heure ne sont pas confondues'); s = await S(); A.deepEqual([s.total, s.verifiees, s.deja], [4, 2, 2]);
+  await env('IMG_9101', d(1), 'green-gold'); await env('image', d(3), 'tan-gold'); A.deepEqual(await L(noms, dates), [200, 'rien']); s = await S(); A.deepEqual([s.total, s.verifiees], [4, 4]);
+  A.equal((await L(noms, dates.slice(1)))[0], 400, 'liste décalée refusée'); A.equal((await q('liste=1', 'x')).status, 400); A.equal((await fetch(B + 'api/raccourci?liste=1', { method: 'POST', body: '{}' })).status, 401);
+});
 test('comparaison avec un ancien dossier : lecture seule, au doute on garde', async () => {
   const V = path.join(D, 'Photos'), met = (d, n, f) => { fs.mkdirSync(path.join(V, d), { recursive: true }); fs.copyFileSync(f, path.join(V, d, n)); }, X = (d) => ['-DateTimeOriginal=' + d], a = '2009 - Sortie', b = '2010-08 - Mer';
   const o1 = photo('V1.JPG', 'red-blue', X('2009:05:01 10:00:00')), o2 = photo('V2.JPG', 'green-blue', X('2009:05:01 10:01:00')), o3 = photo('V3.JPG', 'red-green', X('2009:05:01 10:02:00')), o4 = photo('V4.JPG', 'gold-navy', X('2010:08:01 10:00:00')), o5 = photo('V5.JPG', 'pink-tan');

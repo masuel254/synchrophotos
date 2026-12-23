@@ -16,12 +16,14 @@ class Suivi {
   rang(cle) { if (!this.c || cle === this.c.premiere || (!this.envois && Date.now() - this.c.t > PAUSE)) this.neuve(); this.passer(); const n = (this.rangs.get(cle) || 0) + 1; this.rangs.set(cle, n); return n; }
   // où passe le temps d'un envoi : réseau (l'iPhone envoie), Freebox (écriture et rangement), et le reste entre deux envois (l'iPhone prépare la photo suivante)
   mesurer(reseau, freebox, octets) { const t = Date.now(), m = (this.c.mes = this.c.mes || { n: 0, reseau: 0, freebox: 0, octets: 0, iphone: 0 }); if (this.dernier) m.iphone += Math.max(0, Math.min(60e3, t - this.dernier - reseau - freebox)); this.dernier = t; m.n++; m.reseau += reseau; m.freebox += freebox; m.octets += octets; }
+  // liste vérifiée d'un seul coup : il ne reste que les envois à compter
+  liste(n, aEnvoyer) { this.neuve(); Object.assign(this.c, { total: n, verifiees: n - aEnvoyer, deja: n - aEnvoyer, base: n - aEnvoyer }); this.sauver(); }
   verifier(cle, deja) { this.passer(); if (!this.c.premiere) this.c.premiere = cle; this.c.verifiees++; if (deja) this.c.deja++; } // la première photo revient : le raccourci a été relancé
   debutEnvoi() { this.passer(); this.envois++; this.bat = this.bat || setInterval(() => this.passer(), 20000); } // une longue vidéo compte comme une activité
-  finEnvoi(r) { this.envois--; this.passer(); if (!r) this.c.erreurs++; else if (r.nouveau) this.c.envoyees++; else this.c.deja++; if (!this.envois) { clearInterval(this.bat); this.bat = null; } }
+  finEnvoi(r) { this.envois--; this.passer(); if (this.c.base !== undefined && this.c.verifiees < this.c.total) this.c.verifiees++; if (!r) this.c.erreurs++; else if (r.nouveau) this.c.envoyees++; else this.c.deja++; if (!this.envois) { clearInterval(this.bat); this.bat = null; } }
   resume() {
     const c = this.c; if (!c) return { copie: null }; const age = Date.now() - c.t, fini = !!c.total && c.verifiees >= c.total && !this.envois && age > 5000, encours = !fini && (this.envois > 0 || age < VIVANT);
-    const reste = encours && c.total > c.verifiees && c.verifiees >= 20 ? Math.round((c.t - c.debut) / c.verifiees * (c.total - c.verifiees)) : null;
+    const reste = encours && c.total > c.verifiees && c.verifiees - (c.base || 0) >= (c.base === undefined ? 20 : 5) ? Math.round((c.t - c.debut) / (c.verifiees - (c.base || 0)) * (c.total - c.verifiees)) : null;
     return { copie: { verifiees: c.verifiees, envoyees: c.envoyees, deja: c.deja, erreurs: c.erreurs, total: c.total, mes: c.mes || null, age, encours, fini, reste } };
   }
 }
