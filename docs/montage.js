@@ -59,7 +59,7 @@ const montage = (() => {
     history.pushState({ p: R.prof, montage: 1 }, ''); commandes(); voir(); gestes($('#mc-toile'));
     $('#mc-choix').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.d) { M.dispo = +b.dataset.d; if (chute(M.style)) { M.style = 'fin'; M.fond = '#ffffff'; } } else { M.style = b.dataset.s; M.fond = STYLES.find((s) => s[0] === M.style)[2]; } maj(); };
     $('#mc-fonds').onclick = (e) => { const f = e.target.closest('button')?.dataset.f; if (f) { M.fond = f; maj(); } };
-    $('#mc-moins').onclick = () => { if (M.n > 2) { M.n--; M.dispo = 0; maj(); } }; // la photo reste en réserve pour « + »
+    $('#mc-moins').onclick = () => { if (M.n > 2) { M.n--; M.dispo = 0; maj(); } }; // la photo reste en réserve pour « + »
     $('#mc-plus').onclick = () => { if (M.n >= MAX) return; if (M.photos[M.n]) { M.n++; M.dispo = 0; maj(); } else ajouter(); };
     $('#mc-non').onclick = () => history.back(); $('#mc-ok').onclick = enregistrer; $('#mc-part').onclick = async () => { try { envoyerA([await fichier()]); } catch (e) { dire(e.message); } };
     $('#mc-opt').onclick = () => feuille(`<h1>Format</h1><div class="lignes">${Object.entries(FORMATS).map(([k, f]) => ligne(M.format === k ? 'ok' : 'rond', f[0], '', '', `data-k="${k}"`)).join('')}</div>`, (f) => { f.onclick = (e) => { const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return; f.onclick = null; M.format = k; fermerF(); maj(); }; });
