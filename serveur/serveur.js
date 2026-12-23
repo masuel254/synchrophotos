@@ -2,13 +2,13 @@
 // Caddy fait le HTTPS devant. Rien n'est lisible sans mot de passe, sauf l'appli elle-même (vide).
 'use strict';
 const http = require('http'), fs = require('fs'), fsp = require('fs/promises'), path = require('path'), crypto = require('crypto'), zlib = require('zlib');
-const { Magasin } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), meta = require('./meta');
+const { Magasin } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), { Comparer } = require('./comparer'), meta = require('./meta');
 
 const RACINE = process.env.SP_DOSSIER, PORT = +process.env.SP_PORT || 8091, BASE = (process.env.SP_BASE || '/photos').replace(/\/$/, ''), RESERVE = (+process.env.SP_RESERVE_GO || 50) * 1e9;
 const ADRESSE = process.env.SP_ADRESSE || '', APPLI = [path.join(__dirname, '..', 'appli'), path.join(__dirname, '..', 'docs')].find((d) => fs.existsSync(d)) || '', MAX = 60e9;
 if (!RACINE || !fs.existsSync(path.join(RACINE, '.synchro', 'disque'))) { console.error('Disque de la Freebox absent : on attend.'); process.exit(1); } // jamais d'écriture à côté du disque
 const ORIGINE = process.env.SP_ORIGINE || '', LIEN = process.env.SP_LIEN || ''; // l'appli publiée sur GitHub : seule autre page autorisée à parler à ce serveur
-const mag = new Magasin(RACINE), minis = new Minis(mag), imp = new Takeout(mag, minis, { reserve: RESERVE });
+const mag = new Magasin(RACINE), minis = new Minis(mag), imp = new Takeout(mag, minis, { reserve: RESERVE }), comp = new Comparer(mag, path.join(path.dirname(path.resolve(RACINE)), 'Photos'));
 
 // ---------- Réglages et mot de passe ----------
 const REGF = path.join(mag.prive, 'reglages.json'); let R = {}; try { R = JSON.parse(fs.readFileSync(REGF, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
@@ -149,6 +149,8 @@ async function api(req, res, u, p) {
     if (Array.isArray(o.ajouter)) { const s = new Set(a.ids); o.ajouter.forEach((x) => { const i = mag.items.get(String(x)); if (i && !i.z) s.add(i.id); }); a.ids = [...s]; } if (Array.isArray(o.retirer)) { const s = new Set(o.retirer); a.ids = a.ids.filter((x) => !s.has(x)); } if (o.couverture && a.ids.includes(o.couverture)) a.couv = o.couverture;
     mag.ecrire([a]); return oui({ album: vueA(a) });
   }
+  if (p === 'comparer' && M === 'GET') return oui(comp.rapport());
+  if (p === 'comparer' && M === 'POST') { comp.demander(await lireJson(req)); return oui(comp.rapport()); } // lecture seule : aucune action ne touche l'ancien dossier
   if (p === 'import' && M === 'GET') return oui(imp.resume());
   if (p === 'import' && M === 'POST') { const o = await lireJson(req); if (o.supprimer) imp.supprimer(String(o.supprimer)); else imp.demander(o); return oui(imp.resume()); }
   if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif ? 1 : 0), dernier: R.dernier || {}, cle: R.cle, version: VERSION }); }

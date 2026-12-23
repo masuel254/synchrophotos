@@ -95,4 +95,16 @@ function dateNom(n) {
 }
 const type = (n) => (IMG.test(n) ? 'p' : VID.test(n) ? 'v' : null);
 async function lire(f, nom) { try { return type(nom) === 'v' ? await video(f) : image(f); } catch (e) { return {}; } }
-module.exports = { lire, type, murale, dateNom, tiff };
+// largeur et hauteur, lues dans l'en-tête (null si inconnu)
+function dimJpeg(f) {
+  const fd = fs.openSync(f, 'r'), b = Buffer.alloc(10); try {
+    if (fs.readSync(fd, b, 0, 2, 0) !== 2 || b.readUInt16BE(0) !== 0xffd8) return null;
+    for (let p = 2, k = 0; k < 200; k++) {
+      if (fs.readSync(fd, b, 0, 9, p) !== 9 || b[0] !== 0xff) return null; const m = b[1]; if (m === 0xff) { p++; continue; }
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) { const h = b.readUInt16BE(5), w = b.readUInt16BE(7); return w && h ? [w, h] : null; }
+      if (m === 0xda || m === 0xd9) return null; p += 2 + b.readUInt16BE(2);
+    }
+  } finally { fs.closeSync(fd); } return null;
+}
+function dimensions(f) { try { const d = dimJpeg(f); if (d) return Promise.resolve(d); } catch (e) { return Promise.resolve(null); } return new Promise((ok) => execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', f], { timeout: 30000 }, (e, out) => { const m = /^(\d+),(\d+)/.exec(out || ''); if (m && !/\.(heic|heif|avif)$/i.test(f)) return ok([+m[1], +m[2]]); execFile('vipsheader', ['-a', f], { timeout: 30000 }, (x, t) => { const w = /^width: (\d+)/m.exec(t || ''), h = /^height: (\d+)/m.exec(t || ''); ok(w && h ? [+w[1], +h[1]] : null); }); })); }
+module.exports = { lire, type, murale, dateNom, tiff, dimensions };
