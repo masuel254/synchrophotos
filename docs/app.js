@@ -58,14 +58,31 @@ const souvenirs = () => memo('souv', () => {
 // ---------- Grille : seules les photos proches de l'écran existent vraiment dans la page ----------
 let G = null; // grille affichée
 const S = { ids: new Set(), vers: null, mode: false };
-function caseH(i) { return `<a href="#" class="case${S.ids.has(i.id) ? ' oui' : ''}" data-id="${i.id}" role="button" aria-label="${i.k === 'v' ? 'Vidéo' : 'Photo'}, ${esc(fCourt(i.t))}${i.v ? ', ' + esc(i.v) : ''}">${imgde(i)}<span class="coche">${ic('ok')}</span>${i.k === 'v' ? `<span class="duree">${i.d ? duree(i.d) : ''}${ic('lire')}</span>` : ''}${i.f ? `<span class="fav">${ic('etoile', 'plein')}</span>` : ''}</a>`; }
+// Les vignettes de la grille sont demandées par petits groupes : d'abord celles à l'écran, puis les voisines. Celles qu'on a dépassées sont abandonnées,
+// sinon un défilement rapide ferait lire des milliers d'images à la Freebox avant celles que l'on regarde.
+const CH = { cours: new Set(), vues: new Set(), vite: false, y: 0, t: 0, m: 0, pause: 0 };
+const chPlus = (ms) => { if (!CH.m) CH.m = setTimeout(charger, ms); };
+function charger() {
+  clearTimeout(CH.m); CH.m = 0; if (!G) { CH.cours.forEach(lacher); return; }
+  const n = performance.now(), y = G.defil.scrollTop, v = Math.abs(y - CH.y) / Math.max(16, n - CH.t); CH.y = y; CH.t = n; CH.vite = v > 4;
+  const d = G.defil.getBoundingClientRect(), haut = Math.max(0, d.top), bas = Math.min(innerHeight, d.bottom), loin = (e) => { const r = e.getBoundingClientRect(); return r.bottom <= haut ? haut - r.bottom : r.top >= bas ? r.top - bas : 0; };
+  CH.cours.forEach((e) => { if (!e.isConnected || loin(e) > 400) lacher(e); });
+  if (CH.vite || n < CH.pause) return chPlus(CH.vite ? 90 : 1000);
+  const l = []; [...G.hote.children].forEach((s) => { if (s.firstChild && loin(s) < 700) s.querySelectorAll('img[data-src]').forEach((e) => { const x = loin(e); if (x < 700) l.push([x, e]); }); });
+  l.sort((a, b) => a[0] - b[0]); for (const [, e] of l) { if (CH.cours.size >= 16) break; CH.cours.add(e); e.dataset.id = e.dataset.src; e.src = mini({ id: e.dataset.src }); e.removeAttribute('data-src'); }
+}
+function lacher(e) { CH.cours.delete(e); if (e.complete && e.naturalWidth) return; e.removeAttribute('src'); e.dataset.src = e.dataset.id; }
+document.addEventListener('scroll', () => chPlus(70), { capture: true, passive: true });
+document.addEventListener('load', (e) => { if (CH.cours.delete(e.target)) { CH.vues.add(e.target.dataset.id); chPlus(0); } }, true);
+document.addEventListener('error', (e) => { if (!CH.cours.has(e.target)) return; if (!navigator.onLine) { lacher(e.target); CH.pause = performance.now() + 3000; } CH.cours.delete(e.target); chPlus(100); }, true);
+function caseH(i) { return `<a href="#" class="case${S.ids.has(i.id) ? ' oui' : ''}" data-id="${i.id}" role="button" aria-label="${i.k === 'v' ? 'Vidéo' : 'Photo'}, ${esc(fCourt(i.t))}${i.v ? ', ' + esc(i.v) : ''}">${i.m === 1 && (CH.vite || !CH.vues.has(i.id)) ? `<img data-src="${i.id}" alt="" decoding="async">` : imgde(i)}<span class="coche">${ic('ok')}</span>${i.k === 'v' ? `<span class="duree">${i.d ? duree(i.d) : ''}${ic('lire')}</span>` : ''}${i.f ? `<span class="fav">${ic('etoile', 'plein')}</span>` : ''}</a>`; }
 function grille(hote, items, opt = {}) {
   if (G) G.fin(); const defil = opt.defil || V, secs = [], M = opt.max || 200; let g = null;
   items.forEach((i) => { const j = opt.jours ? jourDe(i.t) : 0; if (!g || g.j !== j || g.l.length >= M) { g = { j, l: [], tete: opt.jours && (!g || g.j !== j) }; secs.push(g); } g.l.push(i); });
   hote.classList.add('gr'); hote.innerHTML = secs.map((s, n) => `<div class="sec" data-n="${n}"></div>`).join(''); const els = [...hote.children]; let col = 5;
   const taille = () => { const w = hote.clientWidth || innerWidth; col = opt.col ? (innerWidth >= 700 ? 9 : opt.col) : innerWidth >= 700 ? 9 : 5; hote.style.setProperty('--col', col); const c = (w - 2 * (col - 1)) / col; els.forEach((e, n) => { const r = Math.ceil(secs[n].l.length / col); e.style.height = (secs[n].tete ? 52 : 0) + r * c + (r - 1) * 2 + 2 + 'px'; }); };
   const nomLieu = (s) => { const c = {}; let b = ''; s.l.forEach((i) => { if (i.v) { c[i.v] = (c[i.v] || 0) + 1; if (!b || c[i.v] > c[b]) b = i.v; } }); return b; };
-  const dessiner = (n) => { const s = secs[n]; els[n].innerHTML = (s.tete ? `<div class="jour"><h2>${esc(dateJour(s.l[0].t))}</h2><span>${esc(nomLieu(s))}</span><button data-jour="${s.j}" class="${s.l.every((i) => S.ids.has(i.id)) ? 'tout' : ''}" aria-label="Sélectionner ce jour">${ic('rond')}</button></div>` : '') + `<div class="cases">${s.l.map(caseH).join('')}</div>`; };
+  const dessiner = (n) => { const s = secs[n]; els[n].innerHTML = (s.tete ? `<div class="jour"><h2>${esc(dateJour(s.l[0].t))}</h2><span>${esc(nomLieu(s))}</span><button data-jour="${s.j}" class="${s.l.every((i) => S.ids.has(i.id)) ? 'tout' : ''}" aria-label="Sélectionner ce jour">${ic('rond')}</button></div>` : '') + `<div class="cases">${s.l.map(caseH).join('')}</div>`; chPlus(0); };
   const io = new IntersectionObserver((es) => es.forEach((e) => { const n = +e.target.dataset.n; if (e.isIntersecting) { if (!e.target.firstChild) dessiner(n); } else if (e.target.firstChild) e.target.textContent = ''; }), { root: defil, rootMargin: '900px 0px' });
   taille(); els.forEach((e) => io.observe(e)); const ro = new ResizeObserver(taille); ro.observe(hote);
   G = { items, secs, hote, defil, redessiner: () => els.forEach((e, n) => { if (e.firstChild) dessiner(n); }), date: (y) => { let a = 0, b = els.length - 1; const base = defil.getBoundingClientRect().top; while (a < b) { const m = (a + b + 1) >> 1; if (els[m].getBoundingClientRect().top - base <= y) a = m; else b = m - 1; } return secs[a] && secs[a].l[0].t; }, voir: (id) => { const n = secs.findIndex((s) => s.l.some((i) => i.id === id)); if (n < 0) return; const r = els[n].getBoundingClientRect(), k = secs[n].l.findIndex((i) => i.id === id), h = (r.height - (secs[n].tete ? 52 : 0)) / Math.ceil(secs[n].l.length / col), y = r.top + (secs[n].tete ? 52 : 0) + Math.floor(k / col) * h; const d = defil.getBoundingClientRect(); if (y < d.top + 60 || y + h > d.bottom - 90) defil.scrollTop += y - d.top - d.height / 2 + h / 2; }, fin: () => { io.disconnect(); ro.disconnect(); G = null; } };
@@ -323,7 +340,7 @@ const VI = { reste: 0, t: 0, debut: null };
 function ligneVignettes(r) {
   const tot = r.photos + r.videos, reste = Math.min(r.minis, tot), t = Date.now(); if (!tot) return ''; if (!VI.debut || reste > VI.reste || t - VI.t > 60000) VI.debut = { t, reste }; VI.reste = reste; VI.t = t;
   const d = VI.debut, n = d.reste - reste, temps = reste && t - d.t > 25000 && n >= 5 ? ', encore environ ' + delai((t - d.t) / n * reste) : '';
-  return reste ? ligne('horloge', 'Vignettes en préparation', nb(tot - reste) + ' prêtes sur ' + nb(tot) + temps, nb(reste) + ' à faire') : ligne('ok', 'Vignettes', 'Toutes prêtes');
+  return reste ? ligne('horloge', 'Vignettes en préparation', nb(tot - reste) + ' prêtes sur ' + nb(tot) + temps, nb(reste) + ' à faire') : ligne('ok', 'Vignettes', r.paquet && r.paquet.reste ? 'Rangement pour les afficher plus vite, ' + nb(r.paquet.reste) + ' à ranger' : 'Toutes prêtes', r.paquet && r.paquet.ms ? nb(r.paquet.ms) + ' ms' : '');
 }
 async function reglages() {
   let r; try { r = await api('GET', 'reglages'); } catch (e) { return; } if (R.nom !== 'sauvegarde') return; const d = E.tri[0], s = r.dernier.raccourci;

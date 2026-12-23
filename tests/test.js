@@ -161,6 +161,14 @@ test('JPEG sans vignette : le petit carré d\'abord, l\'image d\'écran dès qu\
   A.equal(await t('s'), '400x400'); A.equal(await t('m'), '1600x1200');
 });
 test('miniatures fabriquées pour tous les formats', async () => { for (let k = 0; k < 150; k++) { const l = Object.values((await liste()).i); if (l.every((i) => i.m)) break; await dors(200); } const l = Object.values((await liste()).i); l.forEach((i) => A.equal(i.m, 1, i.n)); const r = await fetch(B + 'm/' + l[0].id + '/s', { headers: { cookie } }); A.equal(r.headers.get('content-type'), 'image/jpeg'); });
+test('paquet de vignettes : relu après redémarrage, abîmé il est ignoré, une photo effacée en disparaît', async () => {
+  const { Paquet } = require('../serveur/paquet'), d = path.join(D, 'paquet'); fs.mkdirSync(d); const im = (n, c) => Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(n, c), Buffer.from([0xff, 0xd9])]), id = (k) => String(k).padStart(20, '0');
+  const items = new Map(), mag = { prive: d, items, miniature: (x) => path.join(d, x + '.jpg'), libre: () => 1e12 }; for (let k = 0; k < 40; k++) { items.set(id(k), { id: id(k), m: 1, t: k }); fs.writeFileSync(mag.miniature(id(k)), im(20000 + k, 65 + k % 20)); }
+  let p = new Paquet(mag); await p.remplir(); A.equal(p.carte.size, 40); A.equal(p.carte.get(id(39))[0], 0, 'les plus récentes d\'abord'); const juste = async () => { for (let k = 0; k < 40; k++) A.ok((await p.lire(id(k))).equals(im(20000 + k, 65 + k % 20)), k); }; await juste();
+  fs.appendFileSync(p.x, id(3) + ' 12'); p = new Paquet(mag); await juste(); const [pos, len] = p.carte.get(id(7)); await p.oublier(id(7)); A.equal(await p.lire(id(7)), null); A.ok(fs.readFileSync(p.f).subarray(pos, pos + len).every((x) => x === 0)); p = new Paquet(mag); A.equal(await p.lire(id(7)), null);
+  const [q] = p.carte.get(id(8)); fs.writeSync(p.fd, Buffer.alloc(10), 0, 10, q); A.equal(await p.lire(id(8)), null, 'abîmée : on lit le fichier'); A.ok(await p.lire(id(9)));
+  fs.truncateSync(p.f, 50000); p = new Paquet(mag); A.ok(p.carte.size < 4); await p.remplir(); await juste();
+});
 test('mettre à jour maintenant : demande posée au repos, jamais pendant une copie', async () => {
   const w = require('http').createServer((q, r) => r.end(JSON.stringify({ version: publiee }))).listen(18092, '127.0.0.1'), relance = async () => { await arreter(); await demarrer(); }, dem = path.join(MAJ, 'demande'), act = path.join(RAC, '.synchro', 'activite.json');
   try {

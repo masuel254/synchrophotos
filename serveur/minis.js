@@ -40,7 +40,7 @@ class Minis {
       const p = path.join(this.mag.tmp, 'mini-' + i.id + '-v.jpg'), a = [src, '--vips-concurrency=1', '-s', '400x400', '--smartcrop', 'centre'], fin = ['-o', p + '[Q=72,strip]'];
       if (((await lancer('vipsthumbnail', [...a, '-e', 'srgb', ...fin])) && plein(p)) || ((await lancer('vipsthumbnail', [...a, ...fin])) && plein(p))) {
         if (this.mag.items.get(i.id) !== i || i.z || i.m === 1) { fs.rmSync(p, { force: true }); return; }
-        fs.renameSync(p, S); i.m = 1; delete i.me; i.mp = 1; this.mag.ecrire([i], true); this.grandes.push(i.id); return;
+        if (this.mag.paquet) await this.mag.paquet.oublier(i.id); fs.renameSync(p, S); i.m = 1; delete i.me; i.mp = 1; this.mag.ecrire([i], true); this.grandes.push(i.id); return;
       }
     }
     let grande = false;
@@ -50,7 +50,7 @@ class Minis {
     const petit = path.join(this.mag.tmp, 'mini-' + i.id + '-s.jpg');
     const ok = grande && ((await lancer('vipsthumbnail', [tmp, '-s', '400x400', '--smartcrop', 'centre', '-o', petit + '[Q=72,strip]']) && plein(petit)) || (await lancer('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', tmp, '-vf', 'scale=400:400:force_original_aspect_ratio=increase,crop=400:400', '-q:v', '5', petit]) && plein(petit)));
     if (this.mag.items.get(i.id) !== i || i.z || i.m === 1) { fs.rmSync(tmp, { force: true }); fs.rmSync(petit, { force: true }); return; }
-    if (ok) { fs.renameSync(tmp, M); fs.renameSync(petit, S); i.m = 1; delete i.me; } else { fs.rmSync(tmp, { force: true }); fs.rmSync(petit, { force: true }); i.m = 2; i.me = MOTEUR; } // 2 : fichier illisible, original gardé
+    if (ok) { fs.renameSync(tmp, M); if (this.mag.paquet) await this.mag.paquet.oublier(i.id); fs.renameSync(petit, S); i.m = 1; delete i.me; } else { fs.rmSync(tmp, { force: true }); fs.rmSync(petit, { force: true }); i.m = 2; i.me = MOTEUR; } // 2 : fichier illisible, original gardé
     this.mag.ecrire([i], true);
   }
 }

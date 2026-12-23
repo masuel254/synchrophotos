@@ -2,7 +2,7 @@
 // Caddy fait le HTTPS devant. Rien n'est lisible sans mot de passe, sauf l'appli elle-même (vide).
 'use strict';
 const http = require('http'), fs = require('fs'), fsp = require('fs/promises'), path = require('path'), crypto = require('crypto'), zlib = require('zlib');
-const { Magasin } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), { Comparer } = require('./comparer'), { Reprise } = require('./reprise'), { Suivi } = require('./suivi'), { Maj, CALME } = require('./maj'), meta = require('./meta');
+const { Magasin } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), { Comparer } = require('./comparer'), { Reprise } = require('./reprise'), { Suivi } = require('./suivi'), { Paquet } = require('./paquet'), { Maj, CALME } = require('./maj'), meta = require('./meta');
 
 const RACINE = process.env.SP_DOSSIER, PORT = +process.env.SP_PORT || 8091, BASE = (process.env.SP_BASE || '/photos').replace(/\/$/, ''), RESERVE = (+process.env.SP_RESERVE_GO || 50) * 1e9;
 const ADRESSE = process.env.SP_ADRESSE || '', APPLI = [path.join(__dirname, '..', 'appli'), path.join(__dirname, '..', 'docs')].find((d) => fs.existsSync(d)) || '', MAX = 60e9;
@@ -11,6 +11,8 @@ const ORIGINE = process.env.SP_ORIGINE || '', LIEN = process.env.SP_LIEN || ''; 
 const mag = new Magasin(RACINE), minis = new Minis(mag), imp = new Takeout(mag, minis, { reserve: RESERVE }), comp = new Comparer(mag, path.join(path.dirname(path.resolve(RACINE)), 'Photos')), suivi = new Suivi(mag.prive);
 minis.calme = () => suivi.repos() > 20e3; // pendant une copie de l'iPhone, seules les vignettes affichées à l'écran sont faites : le reste ralentirait la copie
 const rep = new Reprise(mag, minis, comp, { reserve: RESERVE, occupe: () => suivi.repos() < 60e3 || imp.actif || comp.actif, ecran: () => minis.presse.size > 0 });
+const paquet = mag.paquet = new Paquet(mag, { reserve: RESERVE }), lecture = { n: 0, ms: 0, t: 0 }; // lecture : temps moyen pour servir une vignette
+paquet.calme = () => suivi.repos() > 20e3 && Date.now() - lecture.t > 1500 && !minis.actif && !imp.actif && !rep.actif && !comp.actif; // ni copie, ni photos en train de défiler
 imp.ancien = (nom) => { const a = mag.albumNomme(nom); return a && [...rep.albums.values()].includes(a.id) ? a : null; };
 
 // ---------- Réglages et mot de passe ----------
@@ -197,7 +199,7 @@ async function api(req, res, u, p) {
     if (e.neuve !== e.ici) maj.demander(); return oui(await maj.etat());
   }
   if (p === 'suivi' && M === 'GET') return oui(suivi.resume());
-  if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0, x = 0, vd = 0, ill = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) { vd++; continue; } if (i.x) { x++; continue; } if (i.m === 2) ill++; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ corbeille: x, versions: vd, illisibles: ill, photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif && minis.vus.size > minis.file.length ? 1 : 0), dernier: R.dernier || {}, cle: R.cle, version: VERSION }); }
+  if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0, x = 0, vd = 0, ill = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) { vd++; continue; } if (i.x) { x++; continue; } if (i.m === 2) ill++; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ corbeille: x, versions: vd, illisibles: ill, photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif && minis.vus.size > minis.file.length ? 1 : 0), paquet: { reste: paquet.actif ? paquet.reste : 0, ms: lecture.n > 9 ? Math.round(lecture.ms) : 0 }, dernier: R.dernier || {}, cle: R.cle, version: VERSION }); }
   if (p === 'cle' && M === 'POST') { R.cle = alea(24); sauverR(); return oui({ cle: R.cle }); }
   throw new Refus(404, 'inconnu');
 }
@@ -218,7 +220,10 @@ const serveur = http.createServer(async (req, res) => {
     let m;
     if ((m = /^m\/([0-9a-f]{20})\/(s|m)$/.exec(p)) || (m = /^o\/([0-9a-f]{20})$/.exec(p))) {
       if (!peutVoir(req, u)) throw new Refus(401, 'connexion nécessaire'); const i = mag.items.get(m[1]); if (!i || i.z) throw new Refus(404, 'inconnue');
-      if (m[2] === 'm' && i.mp) await minis.grande(i).catch((e) => console.error('Miniature impossible :', i.id, e.message)); const f = m[2] ? mag.miniature(i.id, m[2]) : mag.chemin(i); let st; try { st = await fsp.stat(f); } catch (e) { if (m[2] && i.m === 1 && e.code === 'ENOENT') { i.m = 0; delete i.mp; } if (m[2]) minis.demander(i.id, true); throw new Refus(404, 'pas encore prête'); }
+      if (m[2] === 'm' && i.mp) await minis.grande(i).catch((e) => console.error('Miniature impossible :', i.id, e.message)); 
+      const debut = Date.now(); if (m[2] === 's') { lecture.t = debut; res.on('finish', () => { const d = Date.now() - debut; lecture.n = Math.min(lecture.n + 1, 100); lecture.ms += (d - lecture.ms) / lecture.n; }); }
+      const v = m[2] === 's' && i.m === 1 ? await paquet.lire(i.id) : null; if (v) { res.writeHead(200, Object.assign({ 'Content-Type': 'image/jpeg', 'Content-Length': v.length, 'Cache-Control': 'private, max-age=31536000, immutable' }, SUR)); return res.end(req.method === 'HEAD' ? undefined : v); }
+      const f = m[2] ? mag.miniature(i.id, m[2]) : mag.chemin(i); let st; try { st = await fsp.stat(f); } catch (e) { if (m[2] && i.m === 1 && e.code === 'ENOENT') { i.m = 0; delete i.mp; } if (m[2]) minis.demander(i.id, true); throw new Refus(404, 'pas encore prête'); }
       const h = { 'Cache-Control': 'private, max-age=31536000, immutable' }; if (!m[2]) { h['Content-Security-Policy'] = "sandbox; default-src 'none'"; if (u.searchParams.has('dl')) h['Content-Disposition'] = "attachment; filename*=UTF-8''" + encodeURIComponent(i.n); }
       return fichier(req, res, f, st, h);
     }
@@ -233,5 +238,5 @@ const serveur = http.createServer(async (req, res) => {
 });
 serveur.requestTimeout = 0; serveur.headersTimeout = 60000; serveur.keepAliveTimeout = 65000;
 serveur.listen(PORT, '127.0.0.1', () => { console.log('SynchroPhotos ' + VERSION + ' : ' + mag.items.size + ' éléments, port ' + PORT); menage(); setTimeout(() => minis.manquantes(), 5000); });
-setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setInterval(() => rep.tic(), 60e3); setTimeout(() => rep.tic(), 15e3); setInterval(() => maj.tic(), 10e3); setTimeout(() => imp.tic(), 10e3);
+setTimeout(() => paquet.remplir(), 20e3); setInterval(() => paquet.remplir(), 10 * 60e3); setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setInterval(() => rep.tic(), 60e3); setTimeout(() => rep.tic(), 15e3); setInterval(() => maj.tic(), 10e3); setTimeout(() => imp.tic(), 10e3);
 process.on('SIGTERM', () => { suivi.sauver(); sauverR(); process.exit(0); });

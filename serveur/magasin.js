@@ -128,7 +128,7 @@ class Magasin {
   effacer(i) { // seulement depuis la corbeille ; on garde le nom et la date pour ne pas la renvoyer la nuit suivante
     if (!i.x || i.z) return;
     fs.rmSync(this.chemin(i), { force: true }); ['s', 'm'].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true }));
-    i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp'].forEach((k) => delete i[k]);
+    if (this.paquet) this.paquet.oublier(i.id); i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp'].forEach((k) => delete i[k]);
   }
   albumNomme(nom) { const k = nu(nom); if (k.length < 3) return null; for (const a of this.albums.values()) if (!a.z && nu(a.nom) === k) return a; return null; }
   album(nom) { const a = { album: 1, id: 'a' + crypto.randomBytes(6).toString('hex'), nom: String(nom).trim().slice(0, 100) || 'Sans titre', ids: [], cree: Date.now() }; this.albums.set(a.id, a); return a; }
