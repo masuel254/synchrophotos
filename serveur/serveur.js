@@ -74,7 +74,14 @@ async function ecrireFlux(req, f, pos, max) {
 }
 const vue = (i) => (i.z || i.vd ? { id: i.id, z: 1, r: i.r } : { id: i.id, n: i.n, k: i.k, s: i.s, t: i.t, d: i.d, la: i.la, lo: i.lo, v: i.v, c: i.c, f: i.f, x: i.x, m: i.m, dn: i.dn, ds: i.ds, lv: i.lv, ap: i.ap, vs: mag.versions.autres(i).map((x) => x.s), r: i.r });
 const vueA = (a) => (a.z ? { id: a.id, z: 1, r: a.r } : { id: a.id, nom: a.nom, ids: a.ids, c: a.couv, r: a.r });
-const dateIso = (s) => { const m = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?/.exec(s || ''); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) : null; };
+// date envoyée par le raccourci : ISO 8601, ou telle que l'iPhone l'écrit en français (« 22 déc. 2026 à 18:04 », « 22/12/2026 18:04:30 »)
+const MOIS = ['janv', 'fév', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'];
+const dateIso = (s) => {
+  s = String(s || '').normalize('NFC').toLowerCase(); const utc = (a, m, j, r) => { const h = /(\d{1,2})[:h](\d\d)(?::(\d\d))?/.exec(r); return h ? Date.UTC(+a, m - 1, +j, +h[1], +h[2], +(h[3] || 0)) : null; };
+  let m = /^(\d{4})-(\d\d)-(\d\d)[t ](.*)$/.exec(s); if (m) return utc(m[1], +m[2], m[3], m[4]);
+  m = /(\d{1,2})\/(\d{1,2})\/(\d{4})(.*)$/.exec(s); if (m) return utc(m[3], +m[2], m[1], m[4]);
+  m = /(\d{1,2})(?:er)? ([a-zéû]+)\.? (\d{4})(.*)$/.exec(s); const k = m ? MOIS.findIndex((x) => m[2].startsWith(x)) : -1; return k < 0 ? null : utc(m[3], k + 1, m[1], m[4]);
+};
 
 async function api(req, res, u, p) {
   const M = req.method, ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim(), oui = (o) => json(req, res, Object.assign({ ok: true }, o));
@@ -84,9 +91,9 @@ async function api(req, res, u, p) {
   if (p === 'raccourci') {
     if (frein(ip)) throw new Refus(429, 'Trop d\'essais, réessaie plus tard.');
     if (!egal(sha(req.headers['x-cle'] || u.searchParams.get('cle') || ''), sha(R.cle))) { rate(ip); throw new Refus(401, 'clé refusée'); }
-    const nom = path.basename(String(req.headers['x-nom'] ? decodeURIComponent(req.headers['x-nom']) : u.searchParams.get('nom') || '')), t = dateIso(u.searchParams.get('date'));
+    const nom = path.basename(String(req.headers['x-nom'] ? decodeURIComponent(req.headers['x-nom']) : u.searchParams.get('nom') || '')), brut = String(u.searchParams.get('date') || '').trim().slice(0, 60), t = dateIso(brut), trace = t || (/\d/.test(brut) ? brut : undefined);
     if (M === 'GET') { // « deja » ou « envoyer », en texte simple pour le raccourci
-      suivi.total(u.searchParams.get('total')); const i = nom && mag.dejaRaccourci(nom, t, /\d\d:\d\d:\d\d/.test(u.searchParams.get('date') || '')); if (nom) suivi.verifier(nom + '|' + t, !!i); res.writeHead(200, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, SUR)); return res.end(i ? 'deja' : 'envoyer'); }
+      suivi.total(u.searchParams.get('total')); const i = nom && mag.dejaRaccourci(nom, { cle: trace, t, precise: /\d:\d\d:\d\d/.test(brut), rang: suivi.rang(nom + '|' + brut) }); if (nom) suivi.verifier(nom + '|' + brut, !!i); res.writeHead(200, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, SUR)); return res.end(i ? 'deja' : 'envoyer'); }
     if (M !== 'POST') throw new Refus(405, 'non');
     suivi.debutEnvoi(); let bilan = null; try {
     place(+req.headers['content-length'] || 0);
@@ -95,7 +102,7 @@ async function api(req, res, u, p) {
     if (req.headers['content-length'] && n !== +req.headers['content-length']) { fs.rmSync(tmp, { force: true }); throw new Refus(400, 'envoi coupé'); }
     const ext = Object.entries({ '.heic': 'image/heic', '.jpg': 'image/jpeg', '.png': 'image/png', '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.gif': 'image/gif' }).find((x) => x[1] === ct);
     const vrai = signature(tmp) || (ext && ext[0]) || ''; let f = nom || 'photo'; if (!meta.type(f)) f += vrai || '.jpg';
-    const r = await mag.ranger(tmp, f, { q: 'raccourci', t, rk: t || undefined }); bilan = r; if (!r.item.m) minis.demander(r.item.id); derniere('raccourci', r.nouveau); return oui({ nouveau: r.nouveau });
+    const r = await mag.ranger(tmp, f, { q: 'raccourci', t, rk: trace }); bilan = r; if (!r.item.m) minis.demander(r.item.id); derniere('raccourci', r.nouveau); return oui({ nouveau: r.nouveau });
     } finally { suivi.finEnvoi(bilan); }
   }
   if (M !== 'GET' && M !== 'HEAD' && req.headers['x-sp'] !== '1') throw new Refus(403, 'demande refusée'); // aucune autre page web ne peut agir à notre place

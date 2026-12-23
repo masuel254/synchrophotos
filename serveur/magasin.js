@@ -54,10 +54,14 @@ class Magasin {
   libre() { const s = fs.statfsSync(this.racine); return s.bavail * s.bsize; }
 
   // Le raccourci demande : « cette photo est-elle déjà là ? » Répondre oui à tort la ferait perdre ; répondre non à tort ne coûte qu'un envoi de trop,
-  // reconnu ensuite à son contenu. Donc oui seulement si le raccourci l'a déjà envoyée (même nom, même date), ou si un nom numéroté a la même seconde.
-  dejaRaccourci(nom, t, precise) {
-    const k = Magasin.cle(nom); if (!/\d{4}|[0-9a-f]{8}-/.test(k) || !t) return null; const l = (this.noms.get(k) || []).map((id) => this.items.get(id)).filter(Boolean);
-    return l.find((i) => (i.rk || []).includes(t)) || l.find((i) => !i.dn && Math.abs(i.t - t) <= (precise ? 1000 : 59000)) || null;
+  // reconnu ensuite à son contenu. Donc oui dans deux cas seulement :
+  // 1. le raccourci l'a déjà envoyée avec ce nom et cette date (« cle »). Si plusieurs photos ont les mêmes, « rang » dit la combientième c'est.
+  // 2. son nom est numéroté (IMG_1234) et l'heure est la même, à quelques secondes près, ou décalée d'un fuseau horaire.
+  dejaRaccourci(nom, { cle, t, precise, rang }) {
+    const k = Magasin.cle(nom), l = (this.noms.get(k) || []).map((id) => this.items.get(id)).filter(Boolean), traces = cle ? l.filter((i) => (i.rk || []).includes(cle)) : [];
+    if (traces.length) return traces.length >= (rang || 1);
+    if (!/\d{4}|[0-9a-f]{8}-/.test(k) || !t || rang > 1) return false; const marge = precise ? 5000 : 59000;
+    return l.some((i) => { const e = Math.abs(i.t - t), q = e % 900e3; return !i.dn && (e <= marge || (e <= 14 * 3600e3 && Math.min(q, 900e3 - q) <= (precise ? 2000 : 59000))); });
   }
   // déjà sauvegardée ? même nom et même taille
   connue(nom, { taille } = {}) {

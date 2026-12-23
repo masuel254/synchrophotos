@@ -105,8 +105,14 @@ test('suivi du raccourci : vérifiées, envoyées, déjà là, total facultatif,
 test('raccourci : une photo différente n\'est jamais sautée', async () => {
   const q = async (m, x, b) => { const r = await fetch(B + 'api/raccourci?' + x, { method: m, body: b, headers: { 'x-cle': cle, 'content-type': 'image/jpeg' } }); return m === 'GET' ? r.text() : r.json(); }, d = (h) => '&date=2026-12-10T' + h + '%2B01:00', f = fs.readFileSync(photo('q1.jpg', 'red-white')), g = fs.readFileSync(photo('q2.jpg', 'blue-white'));
   await q('POST', 'nom=IMG_7001' + d('10:00:00'), f); A.equal(await q('GET', 'nom=IMG_7001' + d('10:00:00')), 'deja'); A.equal(await q('GET', 'nom=IMG_7001' + d('10:00:30')), 'envoyer'); A.equal((await q('POST', 'nom=IMG_7001' + d('10:00:30'), g)).nouveau, true);
-  await q('POST', 'nom=image' + d('11:00:00'), fs.readFileSync(photo('q3.jpg', 'red-black'))); A.equal(await q('GET', 'nom=image' + d('11:00:00')), 'envoyer', 'nom sans numéro : on renvoie, le contenu tranche');
+  const im = 'nom=image' + d('11:00:00'); A.equal(await q('GET', im), 'envoyer'); await q('POST', im, fs.readFileSync(photo('q3.jpg', 'red-black'))); A.equal(await q('GET', im), 'envoyer', 'deux photos de même nom et même seconde : la seconde est demandée'); await q('POST', im, fs.readFileSync(photo('q5.jpg', 'blue-black')));
+  await q('GET', 'nom=IMG_7001' + d('10:00:00')); /* première photo : nouvelle copie */ const relance = async () => [await q('GET', im), await q('GET', im), await q('GET', im)];
+  A.deepEqual(await relance(), ['deja', 'deja', 'envoyer'], 'raccourci relancé : les deux sont là, une troisième serait demandée');
   const e = fs.readFileSync(photo('q4.jpg', 'green-black', ['-DateTimeOriginal=2026:12:10 04:00:00'])); await q('POST', 'nom=IMG_7002' + d('12:00:00'), e); A.equal(await q('GET', 'nom=IMG_7002' + d('12:00:00')), 'deja', 'autre fuseau horaire');
+  // photos arrivées sans trace du raccourci (avant la 0.1.7) : reconnues à l'heure, quel que soit le format de date
+  const v = photo('IMG_7003.JPG', 'pink-black', ['-DateTimeOriginal=2026:12:11 18:04:30']); await envoyer(v, 'IMG_7003.JPG'); const g3 = (x) => q('GET', 'nom=IMG_7003&date=' + encodeURIComponent(x)); for (const x of ['2026-12-11T18:04:32+01:00', '2026-12-11T12:04:30-05:00', '11 déc. 2026 à 18:04', '11/12/2026 18:04:30']) A.equal(await g3(x), 'deja', x);
+  for (const x of ['2026-12-11T18:05:10+01:00', '2025-12-11T18:04:30+01:00', '11 déc. 2026 à 18:07', '']) A.equal(await g3(x), 'envoyer', x);
+  await q('POST', 'nom=IMG_7004&date=hier%2012', fs.readFileSync(photo('q6.jpg', 'tan-black'))); A.equal(await q('GET', 'nom=IMG_7004&date=hier%2012'), 'deja', 'date illisible : même texte, même photo');
 });
 test('comparaison avec un ancien dossier : lecture seule, au doute on garde', async () => {
   const V = path.join(D, 'Photos'), met = (d, n, f) => { fs.mkdirSync(path.join(V, d), { recursive: true }); fs.copyFileSync(f, path.join(V, d, n)); }, X = (d) => ['-DateTimeOriginal=' + d], a = '2009 - Sortie', b = '2010-08 - Mer';

@@ -6,12 +6,14 @@ const fs = require('fs'), path = require('path');
 const PAUSE = 10 * 60e3, VIVANT = 2 * 60e3;
 
 class Suivi {
-  constructor(prive) { this.f = path.join(prive, 'activite.json'); this.c = null; this.ecrit = 0; this.envois = 0; try { this.c = JSON.parse(fs.readFileSync(this.f, 'utf8')); } catch (e) { /* aucune copie connue */ } }
-  neuve() { const t = Date.now(); this.c = { debut: t, t, premiere: '', verifiees: 0, envoyees: 0, deja: 0, erreurs: 0, total: 0 }; }
+  constructor(prive) { this.f = path.join(prive, 'activite.json'); this.c = null; this.ecrit = 0; this.envois = 0; this.rangs = new Map(); try { this.c = JSON.parse(fs.readFileSync(this.f, 'utf8')); } catch (e) { /* aucune copie connue */ } }
+  neuve() { const t = Date.now(); this.rangs.clear(); this.c = { debut: t, t, premiere: '', verifiees: 0, envoyees: 0, deja: 0, erreurs: 0, total: 0 }; }
   passer() { const t = Date.now(); if (!this.c || (!this.envois && t - this.c.t > PAUSE)) this.neuve(); this.c.t = t; if (t - this.ecrit > 10000) this.sauver(); }
   sauver() { if (!this.c) return; this.ecrit = Date.now(); try { fs.writeFileSync(this.f, JSON.stringify(this.c)); } catch (e) { console.error('Suivi :', e.message); } }
   total(v) { const n = +String(v || '').replace(/[^0-9]/g, ''); if (n > 0 && n < 1e7) { this.passer(); this.c.total = n; } }
-  verifier(cle, deja) { if (this.c && cle === this.c.premiere) this.neuve(); this.passer(); if (!this.c.premiere) this.c.premiere = cle; this.c.verifiees++; if (deja) this.c.deja++; } // la première photo revient : le raccourci a été relancé
+  // combien de fois ce nom et cette date sont passés pendant cette copie, celle-ci comprise
+  rang(cle) { if (!this.c || cle === this.c.premiere || (!this.envois && Date.now() - this.c.t > PAUSE)) this.neuve(); this.passer(); const n = (this.rangs.get(cle) || 0) + 1; this.rangs.set(cle, n); return n; }
+  verifier(cle, deja) { this.passer(); if (!this.c.premiere) this.c.premiere = cle; this.c.verifiees++; if (deja) this.c.deja++; } // la première photo revient : le raccourci a été relancé
   debutEnvoi() { this.passer(); this.envois++; this.bat = this.bat || setInterval(() => this.passer(), 20000); } // une longue vidéo compte comme une activité
   finEnvoi(r) { this.envois--; this.passer(); if (!r) this.c.erreurs++; else if (r.nouveau) this.c.envoyees++; else this.c.deja++; if (!this.envois) { clearInterval(this.bat); this.bat = null; } }
   resume() {
