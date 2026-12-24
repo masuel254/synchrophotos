@@ -2,7 +2,7 @@
 // qui colle le mieux à la date, au lieu et au nombre. Rien n'est créé ici : l'appli propose, son propriétaire valide.
 (function (dehors) {
   'use strict';
-  const H = 3600e3, J = 24 * H, TROU = 4 * H; // un moment : des photos prises sans pause de plus de 4 heures
+  const H = 3600e3, J = 24 * H, TROU = 4 * H, MARGE = 31 * J, SEUIL = 3.2; // un moment : des photos prises sans pause de plus de 4 heures
   const norme = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const cle = (s) => norme(s).replace(/ /g, '');
   // mots qui ne disent rien du lieu
@@ -33,20 +33,21 @@
   }
 
   // photos : triées de la plus ancienne à la plus récente { id, t, v, c (nom du pays), la, lo } ; faits : noms des albums déjà là
-  function proposer(photos, liste, faits) {
-    const chez = maison(photos), deja = new Set([...faits].map(cle)), out = liste.map((x) => ({ x, etat: '' })), prises = new Set();
+  // ranges (facultatif) : photos déjà mises dans un album, elles ne sont pas proposées ailleurs
+  function proposer(photos, liste, faits, ranges) {
+    const chez = maison(photos), deja = new Set([...faits].map(cle)), out = liste.map((x) => ({ x, etat: '' })), prises = new Set(); if (ranges) photos.forEach((i, k) => { if (ranges.has(i.id)) prises.add(k); });
     const debutDe = (t) => { let a = 0, b = photos.length; while (a < b) { const m = (a + b) >> 1; if (photos[m].t < t) a = m + 1; else b = m; } return a; };
     for (const o of out) {
       const x = o.x; if (deja.has(cle(x.nom))) { o.etat = 'la'; continue; } if (!x.m || VAGUE.test(norme(x.nom))) { o.etat = 'main'; continue; }
-      const a = debutDe(Date.UTC(x.a, x.m - 1, 1) - 6 * J), b = debutDe(Date.UTC(x.a, x.m, 1) + 6 * J), M = o.M = []; let d = a;
+      const a = debutDe(Date.UTC(x.a, x.m - 1, 1) - MARGE), b = debutDe(Date.UTC(x.a, x.m, 1) + MARGE), M = o.M = []; let d = a;
       for (let k = a; k < b; k++) if (k + 1 === b || photos[k + 1].t - photos[k].t > TROU) { M.push([d, k + 1]); d = k + 1; }
-      const dans = debutDe(Date.UTC(x.a, x.m, 1)) - debutDe(Date.UTC(x.a, x.m - 1, 1)); if (!dans || (x.n && b - a < x.n * 0.6 && !x.partage)) { o.etat = 'attente'; o.trouve = dans; continue; }
+      const dans = debutDe(Date.UTC(x.a, x.m, 1) + 6 * J) - debutDe(Date.UTC(x.a, x.m - 1, 1) - 6 * J); if (!(b - a) || (x.n && b - a < x.n * 0.6 && !x.partage)) { o.etat = 'attente'; o.trouve = dans; continue; }
       peser(o, photos, chez);
     }
     // d'abord les plus sûrs ; les suivants évitent les photos déjà prises par un autre album
-    const reste = out.filter((o) => !o.etat); while (reste.length) {
+    const reste = out.filter((o) => !o.etat); while (reste.length) { // le mois du nom peut être faux d'un mois, et deux albums ne reçoivent jamais les mêmes photos
       for (const o of reste) if (!o.p || o.perime) { o.p = meilleur(o, photos, prises); o.perime = false; }
-      reste.sort((a, b) => b.p.sur - a.p.sur || a.p.cout - b.p.cout); const o = reste.shift(); o.etat = o.p.sur ? 'sur' : 'verifier'; Object.assign(o, { i: o.p.i, j: o.p.j });
+      reste.sort((a, b) => b.p.sur - a.p.sur || a.p.cout - b.p.cout); const o = reste.shift(); if (o.p.cout >= SEUIL) { o.etat = 'attente'; continue; } o.etat = o.p.sur ? 'sur' : 'verifier'; Object.assign(o, { i: o.p.i, j: o.p.j });
       const [d, f] = bornes(o); for (let k = d; k < f; k++) prises.add(k); for (const q of reste) if (q.p && q.M.length && q.M[0][0] < f && q.M[q.M.length - 1][1] > d) q.perime = true;
     }
     return out.map((o) => { delete o.poids; delete o.perime; delete o.p; return o; });
@@ -65,14 +66,14 @@
     const { x, M, poids: W, fete: F } = o, L = [], tot = W[W.length - 1], P = [0]; for (const [d, f] of M) { let n = 0; for (let k = d; k < f; k++) if (prises.has(k)) n++; P.push(P[P.length - 1] + n); }
     const debut = (i) => photos[M[i][0]].t, fin = (j) => photos[M[j][1] - 1].t;
     for (let i = 0; i < M.length; i++) for (let j = i; j < M.length; j++) {
-      if (fin(j) - debut(i) > 31 * J) break; const s = (q) => W[j + 1][q] - W[i][q], n = s(0), sit = s(1); if (!s(4)) continue;
+      if (fin(j) - debut(i) > 31 * J) break; const s = (q) => W[j + 1][q] - W[i][q], n = s(0), sit = s(1); if (P[j + 1] - P[i] > n * 0.1) continue; const mois = s(4) / n; if (mois < 0.5 && !o.lieu && x.n && Math.abs(n - x.n) > Math.max(3, x.n * 0.15)) continue;
       const avant = i ? debut(i) - fin(i - 1) : 30 * J, apres = j + 1 < M.length ? debut(j + 1) - fin(j) : 30 * J, bord = Math.min(avant, apres); let c = 0;
-      const ecart = x.n ? Math.abs(Math.log((n + 1) / (x.n + 1))) * (x.partage && n < x.n ? 0.5 : 1) : 0.3; c += 4 * ecart + 1.5 * (1 - s(4) / n) + 3 * (P[j + 1] - P[i]) / n; c += bord < 12 * H ? 0.5 : bord < 36 * H ? 0.2 : 0;
+      const ecart = x.n ? Math.abs(Math.log((n + 1) / (x.n + 1))) * (x.partage && n < x.n ? 0.5 : 1) : 0.3; c += 4 * ecart + 1.5 * (1 - mois) + (mois ? 0 : 0.8) + 3 * (P[j + 1] - P[i]) / n; c += bord < 12 * H ? 0.5 : bord < 36 * H ? 0.2 : 0;
       const vrai = sit ? s(2) / sit : 0, tout = tot[2] ? s(2) / tot[2] : 0; let preuve = false;
       if (o.lieu) { c += 3 * (1 - vrai) + 1.5 * (1 - tout); preuve = vrai >= 0.8 && tout >= 0.9 && sit >= n * 0.3; } else if (sit) c += 2 * Math.min(s(3), sit - s(3)) / sit;
       if (F) { let ok = false; for (let k = M[i][0]; k < M[j][1] && !ok; k++) ok = photos[k].t >= F[0] && photos[k].t < F[1]; if (!ok) c += 3; preuve = preuve || (ok && bord >= 8 * H && fin(j) - debut(i) < 4 * J); }
       if (!o.lieu && !F) preuve = bord >= 36 * H && n >= 8;
-      L.push({ i, j, n, cout: c, preuve, juste: !!x.n && Math.abs(n - x.n) <= Math.max(2, x.n * 0.05), libre: P[j + 1] === P[i] });
+      L.push({ i, j, n, cout: c, preuve: preuve && mois >= 0.5, juste: !!x.n && Math.abs(n - x.n) <= Math.max(2, x.n * 0.05), libre: P[j + 1] === P[i] });
     }
     L.sort((a, b) => a.cout - b.cout); const p = L[0]; if (!p) return { i: 0, j: M.length - 1, cout: 99, sur: 0 };
     const autre = L.find((q) => { const c = Math.max(0, W[Math.min(p.j, q.j) + 1][0] - W[Math.max(p.i, q.i)][0]); return q !== p && c / (p.n + q.n - c) < 0.5; });
