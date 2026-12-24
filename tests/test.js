@@ -211,6 +211,8 @@ test('photos sans date déposées en .zip : date cachée retrouvée, voisines, a
  
   A.equal(jour(l.i['retouche.jpg']), '2014-03-02'); A.equal(l.i['retouche.jpg'].dn, undefined); for (const n of ['recue-un.jpg', 'recue-deux.jpg']) { A.match(jour(l.i[n]), /^2016-07-0[45]$/); A.equal(l.i[n].dn, 1); } A.ok(l.i['recue-un.jpg'].t < l.i['recue-deux.jpg'].t);
   const fiche = () => fs.readFileSync(path.join(RAC, '.synchro', 'catalogue.jsonl'), 'utf8').trim().split('\n').filter((x) => x.includes('"n":"recue-un.jpg"')).map((x) => JSON.parse(x)).pop(); A.equal(fiche().es.p, 'voisines');
+  // séjour à la mauvaise année : déplacé d'un bloc, heures et ordre gardés, ancienne date notée
+  const s = ['ete4a.jpg', 'ete5a.jpg'].map((n) => l.i[n]); await api('POST', 'photos', { ids: s.map((x) => x.id), action: 'decaler', d: -365 * 864e5, t: 0 }); let l2 = await liste(); s.forEach((x) => A.equal(l2.i[x.n].t, x.t - 365 * 864e5)); A.equal((await api('POST', 'photos', { ids: [s[0].id], action: 'decaler', d: 'x' })).s, 400); A.equal((await api('POST', 'depot/periode', { ids: [s[0].id] })).j.n, 0, 'trop peu de photos pour donner une période');
   await api('POST', 'photos', { ids: [l.i['recue-un.jpg'].id], action: 'date', t: Date.UTC(2015, 1, 1, 9) }); await arreter(); const f = path.join(RAC, '.synchro', 'depot-etat.json'), e = JSON.parse(fs.readFileSync(f)); delete e.dates; fs.writeFileSync(f, JSON.stringify(e)); await demarrer(); await dors(3000); l = await liste(); A.equal(jour(l.i['recue-un.jpg']), '2015-02-01'); A.equal(jour(l.i['vieille1.jpg']), '1800-01-01', 'aucun indice : reste sans date');
 });
 test('visages : photos choisies sur toute la période, visages remis droits, un seul cadre par visage, bilan servi', async () => {

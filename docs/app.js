@@ -120,12 +120,18 @@ $('#selection').addEventListener('click', async (e) => {
     else { await action(ids, a); finSel(); }
   } catch (x) { dire(x.message); }
 });
-function daterTout(ids) { // la même date pour plusieurs photos : l'année suffit
-  const sures = ids.filter((x) => { const i = E.items.get(x); return i && !i.dn; }).length, M = Array.from({ length: 12 }, (_, m) => maj1(fMoisN(Date.UTC(2000, m, 15))));
-  feuille(`<h1>Changer la date</h1><p>${pl(ids.length, 'élément sélectionné', 'éléments sélectionnés')}. Le mois et le jour sont facultatifs.</p>${sures ? `<p class="erreur">${sures > 1 ? nb(sures) + ' ont déjà une date sûre, elle sera remplacée.' : 'Un élément a déjà une date sûre, elle sera remplacée.'}</p>` : ''}<form><label class="champ">Année<input name="a" type="number" inputmode="numeric" required min="1850" max="${an(maintenant())}" placeholder="1986"></label><label class="champ">Mois<select name="m"><option value="">Je ne sais pas</option>${M.map((x, n) => `<option value="${n + 1}">${x}</option>`).join('')}</select></label><label class="champ">Jour<input name="j" type="number" inputmode="numeric" min="1" max="31" placeholder="Je ne sais pas"></label><p class="erreur" role="alert"></p><button class="bouton">Enregistrer</button></form>`, (f) => { $('form', f).onsubmit = async (ev) => {
-    ev.preventDefault(); const x = ev.target, a = +x.a.value, m = +x.m.value, j = +x.j.value, t = Date.UTC(a, (m || 1) - 1, j || 1, 12), e = j && !m ? 'Choisis aussi le mois.' : new Date(t).getUTCDate() !== (j || 1) ? 'Ce jour n\'existe pas.' : t > maintenant() + DJ ? 'Cette date est dans le futur.' : ''; if (e) { $('[role=alert]', f).textContent = e; return; }
-    fermerF(); try { await action(ids, 'date', { t }); finSel(); dire(pl(ids.length, 'élément rangé', 'éléments rangés') + ' en ' + (m ? fMois(t) : a) + '.'); } catch (y) { dire(y.message); }
-  }; });
+function daterTout(ids) { // plusieurs photos : la même date pour toutes, ou tout le séjour déplacé d'un bloc
+  const l = ids.map((x) => E.items.get(x)).filter(Boolean), dates = l.filter((i) => i.t !== SD).sort((a, b) => a.t - b.t), p = dates[0], M = Array.from({ length: 12 }, (_, m) => maj1(fMoisN(Date.UTC(2000, m, 15)))), bloc = dates.length > 1;
+  // le reste du séjour : même appareil, sans trou de plus de 3 jours
+  const ap = p && p.ap && l.every((i) => i.ap === p.ap) ? p.ap : '', suite = []; if (ap) { const t = E.tri.filter((i) => i.ap === ap && i.t !== SD).reverse(), S0 = new Set(ids); let d = t.findIndex((i) => S0.has(i.id)), f = d; while (d > 0 && t[d].t - t[d - 1].t < 3 * DJ) d--; const fin = dates[dates.length - 1].t; while (f < t.length - 1 && (t[f + 1].t <= fin || t[f + 1].t - t[f].t < 3 * DJ)) f++; suite.push(...t.slice(d, f + 1).filter((i) => !S0.has(i.id))); }
+  const case_ = (n, t, s, c) => `<label class="choix"><input type="checkbox" name="${n}" ${c ? 'checked' : ''}><span><strong>${t}</strong><small>${s}</small></span></label>`, sures = l.filter((i) => !i.dn).length;
+  feuille(`<h1>Changer la date</h1><p>${pl(ids.length, 'élément sélectionné', 'éléments sélectionnés')}${p ? ', ' + (jourDe(p.t) === jourDe(dates[dates.length - 1].t) ? 'du ' + fCourt(p.t) : 'du ' + fCourt(p.t) + ' au ' + fCourt(dates[dates.length - 1].t)) : ''}. Le mois et le jour sont facultatifs.</p><p id="pz" hidden></p><form><label class="champ">Année<input name="a" type="number" inputmode="numeric" required min="1850" max="${an(maintenant())}" placeholder="1986"></label><label class="champ">Mois<select name="m"><option value="">${p ? 'Ne pas changer' : 'Je ne sais pas'}</option>${M.map((x, n) => `<option value="${n + 1}">${x}</option>`).join('')}</select></label><label class="champ">Jour<input name="j" type="number" inputmode="numeric" min="1" max="31" placeholder="${p ? 'Ne pas changer' : 'Je ne sais pas'}"></label>${bloc ? case_('b', 'Garder les heures et l\'ordre', 'La première photo va à cette date, les autres suivent', true) : ''}${suite.length ? case_('s', 'Déplacer aussi le reste du séjour', pl(suite.length, 'autre photo prise', 'autres photos prises') + ' avec le même appareil, entre le ' + fCourt(Math.min(p.t, suite[0].t)) + ' et le ' + fCourt(Math.max(dates[dates.length - 1].t, suite[suite.length - 1].t)), false) : ''}${sures ? `<p>${sures > 1 ? nb(sures) + ' ont déjà une date sûre, elle sera remplacée.' : 'Un élément a déjà une date sûre, elle sera remplacée.'}</p>` : ''}<p class="erreur" role="alert"></p><button class="bouton">Enregistrer</button></form>`, (f) => {
+    api('POST', 'depot/periode', { ids: ids.slice(0, 5000) }).then((r) => { const z = $('#pz', f); if (!z || !r.n) return; z.hidden = false; z.textContent = 'Le .zip Google de ces photos va surtout de ' + fMois(r.de) + ' à ' + fMois(r.au) + '.'; }).catch(() => {}); // Freebox pas encore à jour : pas d'indice
+    $('form', f).onsubmit = async (ev) => {
+      ev.preventDefault(); const x = ev.target, a = +x.a.value, m = +x.m.value, j = +x.j.value, tout = x.s && x.s.checked, L = tout ? [...ids, ...suite.map((i) => i.id)] : ids, serre = (x.b && x.b.checked) || tout, prem = tout ? Math.min(p.t, suite[0].t) : p ? p.t : 0, D = new Date(prem);
+      const mm = m || (p ? D.getUTCMonth() + 1 : 1), jj = j || (p ? D.getUTCDate() : 1), t = Date.UTC(a, mm - 1, jj, 12), e = j && !m && !p ? 'Choisis aussi le mois.' : new Date(t).getUTCDate() !== jj ? 'Ce jour n\'existe pas.' : t > maintenant() + DJ ? 'Cette date est dans le futur.' : ''; if (e) { $('[role=alert]', f).textContent = e; return; }
+      fermerF(); try { if (serre || (p && L.length === 1)) await action(L, 'decaler', { d: (jourDe(t) - jourDe(prem)) * DJ, t }); else await action(L, 'date', { t }); finSel(); RA.p = []; if (R.nom === 'refaire') aller('refaire'); dire(pl(L.length, 'élément rangé', 'éléments rangés') + ' en ' + (m || p ? fMois(t) : a) + '.'); } catch (y) { dire(y.message); }
+    }; });
 }
 function effacerTout(ids) { confirmer('Effacer définitivement ?', pl(ids.length, 'élément') + ' sur la Freebox. On ne pourra pas revenir en arrière.', 'Effacer', async () => { await action(ids, 'effacer'); finSel(); dire(pl(ids.length, 'élément effacé', 'éléments effacés') + '.'); }); }
 async function action(ids, a, o = {}) { for (let n = 0; n < ids.length; n += 2000) await api('POST', 'photos', Object.assign({ ids: ids.slice(n, n + 2000), action: a }, o)); await sync(); if (a === 'corbeille') dire(pl(ids.length, 'élément mis', 'éléments mis') + ' à la corbeille', 'Annuler', () => action(ids, 'restaurer')); }
@@ -381,14 +387,20 @@ const RA = {
   },
   ids: (o) => { const [d, f] = refaire.bornes(o); return RA.photos.slice(d, f).map((i) => i.id); },
   dates: (o) => { const [d, f] = refaire.bornes(o), a = RA.photos[d].t, b = RA.photos[f - 1].t; return jourDe(a) === jourDe(b) ? fCourt(a) : 'du ' + fCourt(a) + ' au ' + fCourt(b); },
+  renommer(o, n) { // dans la liste aussi : le nouveau nom reste, avec les photos déjà choisies
+    localStorage.setItem('albumsGoogle', RA.texte().split('\n').map((l) => ((refaire.lire(l)[0] || {}).nom === o.x.nom ? l.replace(o.x.nom, () => n) : l)).join('\n'));
+    delete RA.choix[o.x.nom]; o.x.nom = n; RA.choix[n] = [RA.photos[o.M[o.i][0]].id, RA.photos[o.M[o.j][1] - 1].id];
+  },
   async creer(o) { const r = await api('POST', 'albums', { nom: o.x.nom, ajouter: RA.ids(o) }); absorber({ items: [], albums: [r.album] }); return r.album; },
 };
 function proposition(h, o) {
   const d = RA.photos[o.M[o.i][0]].t, f = RA.photos[o.M[o.j][1] - 1].t, ids = RA.ids(o), le = (t) => maj1(fJourAn(t)) + ' à ' + fHeure(t), b = (k, t, on) => `<button class="rond" data-b="${k}" aria-label="${t}" ${on ? '' : 'disabled style="opacity:.3"'}><span style="font-size:26px;line-height:1">${/plus/.test(k) ? '+' : '−'}</span></button>`;
+  const nommer = () => demander('Nom de l\'album', 'Nom', o.x.nom, 'Enregistrer', async (n) => { n = n.replace(/\|/g, ' ').trim().slice(0, 100); if (!n || n === o.x.nom) return; if ([...E.albums.values()].some((a) => refaire.cle(a.nom) === refaire.cle(n))) throw new Error('Un album porte déjà ce nom.'); RA.renommer(o, n); VUES.refaire(String(R.arg)); });
   h.innerHTML = `<section class="etat"><strong>${pl(ids.length, 'photo proposée', 'photos proposées')}</strong>${o.x.n ? `<p style="margin-top:4px">Google en affiche ${nb(o.x.n)}${o.x.partage ? ', avec peut-être celles d\'autres personnes : l\'album est partagé' : ''}.</p>` : ''}</section>
-    <div class="lignes"><div class="ligne"><span><strong>Début</strong><small>${esc(le(d))}</small></span>${b('d-moins', 'Commencer plus tard', o.i < o.j)}${b('d-plus', 'Commencer plus tôt', o.i > 0)}</div><div class="ligne"><span><strong>Fin</strong><small>${esc(le(f))}</small></span>${b('f-moins', 'Finir plus tôt', o.j > o.i)}${b('f-plus', 'Finir plus tard', o.j < o.M.length - 1)}</div></div>
+    <div class="lignes">${ligne('crayon', o.x.nom, 'Changer le nom', '', 'data-nom')}<div class="ligne"><span><strong>Début</strong><small>${esc(le(d))}</small></span>${b('d-moins', 'Commencer plus tard', o.i < o.j)}${b('d-plus', 'Commencer plus tôt', o.i > 0)}</div><div class="ligne"><span><strong>Fin</strong><small>${esc(le(f))}</small></span>${b('f-moins', 'Finir plus tôt', o.j > o.i)}${b('f-plus', 'Finir plus tard', o.j < o.M.length - 1)}</div></div>
     <div class="bloc"><button class="bouton" id="rc">Créer cet album</button></div><div class="texte" style="padding-bottom:6px"><p>Touche + pour ajouter les photos d'avant ou d'après, − pour en enlever.</p></div><div id="g"></div>`;
   $$('[data-b]', h).forEach((x) => { x.onclick = () => { const k = x.dataset.b; if (k === 'd-moins') o.i++; else if (k === 'd-plus') o.i--; else if (k === 'f-moins') o.j--; else o.j++; RA.choix[o.x.nom] = [RA.photos[o.M[o.i][0]].id, RA.photos[o.M[o.j][1] - 1].id]; const y = V.scrollTop; proposition(h, o); V.scrollTop = y; }; });
+  $('[data-nom]', h).onclick = nommer;
   $('#rc', h).onclick = async (e) => { e.target.disabled = true; try { const a = await RA.creer(o); garder(); RA.p = []; history.back(); dire('Album créé.', 'Voir', () => aller('album-' + a.id)); } catch (x) { e.target.disabled = false; dire(x.message); } };
   grille($('#g', h), ids.map((x) => E.items.get(x)).filter(Boolean), { jours: true });
 }
@@ -517,7 +529,7 @@ async function miniatures(f, k) { // l'iPhone sait lire ses HEIC et ses vidéos 
   } finally { URL.revokeObjectURL(u); if (k === 'v' && s) { s.removeAttribute('src'); s.load(); } }
 }
 // Une version plus récente de l'appli est en ligne : elle se recharge toute seule, sauf au milieu de quelque chose. Une seule fois par version, pour ne jamais tourner en rond.
-const APPLI = '0.1.32'; let appliVue = 0;
+const APPLI = '0.1.33'; let appliVue = 0;
 async function rafraichirAppli() {
   if (Date.now() - appliVue < 60000) return; appliVue = Date.now(); let v; try { v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch (e) { return; } // sans réseau : plus tard
   if (!v || v === APPLI || sessionStorage.getItem('appli') === v || Q.actif || Z.actif || L || montage.ouvert() || !$('#feuille').hidden || S.ids.size || S.vers || S.mode) return;

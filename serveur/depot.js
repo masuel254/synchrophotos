@@ -55,10 +55,17 @@ class Depot {
   async rattraper() { for (const i of [...this.mag.items.values()]) if (i.q === 'depot' && i.dn && !i.z && i.t === meta.SANS_DATE) { await this.souffler(); await this.retrouver(i); } this.etat.sansDate = 'fait'; this.sauver(); }
   // photos sans date : estimée d'après leurs voisines, .zip par .zip, dans l'ordre où elles ont été rangées (dates.js)
   async estimer() {
+    const r = await dates.poser(this.mag, this.suites(), () => this.souffler()); this.etat.dates = 1; this.sauver(); if (r.retrouvees + r.estimees + r.periode) console.log('Dates : ' + JSON.stringify(r));
+  }
+  // la période du .zip d'où viennent ces photos : un indice quand l'appareil était mal réglé (la date de Google a pu être corrigée là-bas)
+  periode(ids) {
+    const v = new Set(ids); let m = null, n = 0; for (const s of this.suites()) { const k = s.filter((x) => v.has(x)).length; if (k > n) { n = k; m = s; } } if (n < ids.length / 2 || !m) return { n: 0 };
+    const t = m.filter((x) => !v.has(x)).map((x) => this.mag.items.get(x)).filter((i) => i && !i.z && !i.dn).map((i) => i.t).sort((a, b) => a - b); return t.length < 20 ? { n: 0 } : { n, de: t[Math.floor(t.length * 0.1)], au: t[Math.floor(t.length * 0.9)] };
+  }
+  suites() { // les photos déposées, .zip par .zip
     const suites = [[]]; let t = ''; try { t = fs.readFileSync(this.journal, 'utf8'); } catch (e) { /* jamais servi */ }
     for (const l of t.split('\n')) { let o; try { o = JSON.parse(l); } catch (e) { continue; } if (o.i) suites[suites.length - 1].push(o.i); else if (suites[suites.length - 1].length) suites.push([]); }
-    const uniques = suites.map((s) => { const vus = new Set(); return s.reverse().filter((x) => !vus.has(x) && vus.add(x)).reverse(); }); // .zip repris après une coupure : le dernier passage est complet
-    const r = await dates.poser(this.mag, uniques, () => this.souffler()); this.etat.dates = 1; this.sauver(); if (r.retrouvees + r.estimees + r.periode) console.log('Dates : ' + JSON.stringify(r));
+    return suites.map((s) => { const vus = new Set(); return s.reverse().filter((x) => !vus.has(x) && vus.add(x)).reverse(); }); // .zip repris après une coupure : le dernier passage est complet
   }
   appliquer(o) { if (o.i) { this.poses.delete(o.i); this.poses.set(o.i, o.j); } else if (o.lot) { this.lots.push(o.lot); if (this.lots.length > 60) this.lots.shift(); } else if (o.zip) this.zipsFaits.set(o.zip, o); }
   noter(l) { if (!l.length) return; l.forEach((o) => this.appliquer(o)); fs.appendFileSync(this.journal, l.map((o) => JSON.stringify(o)).join('\n') + '\n'); }

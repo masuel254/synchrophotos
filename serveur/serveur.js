@@ -179,9 +179,9 @@ async function api(req, res, u, p) {
     if (!jpg(a) || !jpg(g)) throw new Refus(400, 'miniature illisible'); if (i.m !== 1) { fs.mkdirSync(path.dirname(mag.miniature(i.id, 's')), { recursive: true }); fs.writeFileSync(mag.miniature(i.id, 's'), a); fs.writeFileSync(mag.miniature(i.id, 'm'), g); i.m = 1; mag.ecrire([i]); } return oui();
   }
   if (p === 'photos' && M === 'POST') {
-    const o = await lireJson(req), l = (Array.isArray(o.ids) ? o.ids : []).slice(0, 5000).map((x) => mag.items.get(String(x))).filter((i) => i && !i.z && !i.vd), faits = [], F = { favori: (i) => { i.f = 1; }, nonfavori: (i) => { delete i.f; }, corbeille: (i) => mag.jeter(i), restaurer: (i) => mag.sortir(i), effacer: (i) => mag.effacer(i), separer: (i) => { faits.push(...mag.versions.separer(i)); }, lieu: (i) => mag.lieu(i, +o.la, +o.lo), date: (i) => { i.t = +o.t; delete i.dn; } }[o.action];
-    if (!Object.hasOwn({ favori: 1, nonfavori: 1, corbeille: 1, restaurer: 1, effacer: 1, separer: 1, lieu: 1, date: 1 }, o.action)) throw new Refus(400, 'action inconnue');
-    if (o.action === 'lieu' && !(Math.abs(o.la) <= 90 && Math.abs(o.lo) <= 180)) throw new Refus(400, 'position incorrecte'); if (o.action === 'date' && !Number.isFinite(+o.t)) throw new Refus(400, 'date incorrecte');
+    const o = await lireJson(req), l = (Array.isArray(o.ids) ? o.ids : []).slice(0, 5000).map((x) => mag.items.get(String(x))).filter((i) => i && !i.z && !i.vd), faits = [], F = { favori: (i) => { i.f = 1; }, nonfavori: (i) => { delete i.f; }, corbeille: (i) => mag.jeter(i), restaurer: (i) => mag.sortir(i), effacer: (i) => mag.effacer(i), separer: (i) => { faits.push(...mag.versions.separer(i)); }, lieu: (i) => mag.lieu(i, +o.la, +o.lo), date: (i) => { i.t = +o.t; delete i.dn; }, decaler: (i) => { if (!i.es) i.es = { t: i.t, p: 'deplacee' }; i.t = i.t === require('./meta').SANS_DATE ? +o.t : i.t + +o.d; delete i.dn; } }[o.action];
+    if (!Object.hasOwn({ favori: 1, nonfavori: 1, corbeille: 1, restaurer: 1, effacer: 1, separer: 1, lieu: 1, date: 1, decaler: 1 }, o.action)) throw new Refus(400, 'action inconnue');
+    if (o.action === 'lieu' && !(Math.abs(o.la) <= 90 && Math.abs(o.lo) <= 180)) throw new Refus(400, 'position incorrecte'); if (o.action === 'decaler' && (!Number.isFinite(+o.d) || !Number.isFinite(+o.t) || Math.abs(+o.d) > 2e5 * 864e5)) throw new Refus(400, 'date incorrecte'); if (o.action === 'date' && !Number.isFinite(+o.t)) throw new Refus(400, 'date incorrecte');
     let err = null; if (['corbeille', 'restaurer', 'effacer'].includes(o.action)) l.push(...l.flatMap((i) => mag.versions.autres(i))); // les autres versions suivent la photo affichée
     for (const i of l) { try { F(i); faits.push(i); } catch (e) { err = e; } } mag.ecrire(faits); if (o.action === 'separer') faits.forEach((i) => { if (!i.m) minis.demander(i.id); }); if (err) throw err; return oui({ nombre: faits.length });
   }
@@ -199,6 +199,7 @@ async function api(req, res, u, p) {
   if (p === 'import' && M === 'GET') return oui(imp.resume());
   if (p === 'import' && M === 'POST') { const o = await lireJson(req); if (o.supprimer) imp.supprimer(String(o.supprimer)); else imp.demander(o); return oui(imp.resume()); }
   if (p === 'depot' && M === 'GET') return oui(dep.resume());
+  if (p === 'depot/periode' && M === 'POST') { const o = await lireJson(req); return oui(dep.periode((Array.isArray(o.ids) ? o.ids : []).slice(0, 5000).map(String))); }
   if (p === 'depot' && M === 'POST') { dep.regler(await lireJson(req)); return oui(dep.resume()); }
   if (p === 'maj' && M === 'GET') return oui(await maj.etat());
   if (p === 'maj' && M === 'POST') {
