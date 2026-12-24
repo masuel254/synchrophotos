@@ -7,6 +7,8 @@ const IMG = /\.(jpe?g|heic|heif|png|gif|webp|avif|dng|tiff?|bmp)$/i;
 const VID = /\.(mov|mp4|m4v|3gp|avi|mkv|webm|mts|m2ts|mpe?g|wmv)$/i;
 
 // heure locale du serveur (Paris) d'un instant donné, codée comme de l'UTC
+// Photo sans aucune date : jamais la date du jour. Cette date impossible la range après toutes les autres, sous « Sans date » (même valeur dans docs/app.js).
+const SANS_DATE = Date.UTC(1800, 0, 1);
 function murale(ms) { const d = new Date(ms); return ms - d.getTimezoneOffset() * 60000; }
 
 function dateExif(s) {
@@ -107,4 +109,4 @@ function dimJpeg(f) {
   } finally { fs.closeSync(fd); } return null;
 }
 function dimensions(f) { if (/\.(heic|heif)$/i.test(f)) { try { return Promise.resolve(heic.dimensions(f)); } catch (e) { /* autre genre : outil ordinaire */ } } try { const d = dimJpeg(f); if (d) return Promise.resolve(d); } catch (e) { return Promise.resolve(null); } return new Promise((ok) => execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', f], { timeout: 30000 }, (e, out) => { const m = /^(\d+),(\d+)/.exec(out || ''); if (m && !/\.(heic|heif|avif)$/i.test(f)) return ok([+m[1], +m[2]]); execFile('vipsheader', ['-a', f], { timeout: 30000 }, (x, t) => { const w = /^width: (\d+)/m.exec(t || ''), h = /^height: (\d+)/m.exec(t || ''); ok(w && h ? [+w[1], +h[1]] : null); }); })); }
-module.exports = { lire, type, murale, dateNom, tiff, dimensions };
+module.exports = { SANS_DATE, lire, type, murale, dateNom, tiff, dimensions };

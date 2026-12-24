@@ -40,6 +40,18 @@ class Versions {
     }
     return null;
   }
+  // photo sans date sûre : la même image, du même nom, dont on connaît déjà la date
+  async jumelle(n) {
+    const f = this.mag.chemin(n), r = (d) => Math.max(...d) / Math.min(...d), tmp = path.join(this.mag.tmp, 'jum-' + n.id); let dn, en, mieux = null;
+    for (const id of this.mag.noms.get(this.mag.constructor.cle(n.n)) || []) {
+      const i = this.mag.items.get(id); if (!i || i.id === n.id || i.z || i.x || i.lv || i.k !== n.k || i.t === meta.SANS_DATE || (n.dn && i.dn && i.q === 'depot') || (mieux && i.dn)) continue;
+      if (n.k === 'v' && !(Math.abs((n.d || 0) - (i.d || -9)) < 0.3)) continue;
+      const g = this.mag.chemin(i); if (dn === undefined) dn = await meta.dimensions(f); const di = await meta.dimensions(g); if (!dn || !di || Math.abs(r(dn) - r(di)) > 0.02) continue;
+      if (en === undefined) en = await empreinte(f, n.k, tmp); if (!pareilles(en, await empreinte(g, i.k, tmp))) continue;
+      mieux = i; if (!i.dn) break;
+    }
+    return mieux;
+  }
   static mieux(a, da, b, db) { // a est-elle meilleure que b ? la définition d'abord, puis le format d'origine de l'iPhone, puis le poids
     const pa = da[0] * da[1], pb = db[0] * db[1]; if (Math.abs(pa - pb) > 0.02 * Math.max(pa, pb)) return pa > pb;
     const h = (i) => /\.(heic|heif|dng)$/i.test(i.n); if (h(a) !== h(b)) return h(a); return a.s > b.s;

@@ -28,6 +28,7 @@ async function creux(f, n) { const T = 1 << 18; if (n < 4 * T) return false; con
 function derniere(l) { const t = l.slice().sort((a, b) => b - a); let k = 0; for (let n = 1; n < t.length && n <= t.length * 0.03; n++) if (t[n - 1] - t[n] > 60 * 864e5) k = n; return t[k] || 0; }
 // Vidéo du même nom qu'une photo : cachée derrière elle seulement si c'est sûrement une Live Photo (elles existent depuis septembre 2015 et durent 3 secondes). Au moindre doute, elle s'affiche.
 const live = (i) => !i.dn && i.t >= Date.UTC(2015, 8, 1) && i.d > 0 && i.d <= 4;
+const DEPOTS = Date.UTC(2026, 11, 23); // le dépôt n'existait pas avant
 const cleZip = (n, s) => nfc(n) + '|' + s.size + '|' + Math.round(s.mtimeMs / 1000);
 class Depot {
   constructor(mag, minis, { reserve, occupe, ecran, imports, calme = 45e3 }) {
@@ -37,12 +38,21 @@ class Depot {
     this.etat = { debut: '', finis: {} }; try { Object.assign(this.etat, JSON.parse(fs.readFileSync(this.etatF, 'utf8'))); } catch (e) { /* jamais servi */ }
     let t = ''; try { t = fs.readFileSync(this.journal, 'utf8'); } catch (e) { /* jamais servi */ } t.split('\n').forEach((l) => { try { this.appliquer(JSON.parse(l)); } catch (e) { /* ligne coupée par une panne */ } });
     if (t && !t.endsWith('\n')) fs.appendFileSync(this.journal, '\n');
-    this.reparer();
+    this.reparer(); this.dater();
   }
   reparer() { // vidéos cachées à tort par les versions 0.1.24 et 0.1.25
     const l = [...this.mag.items.values()].filter((i) => i.q === 'depot' && i.lv && !i.z && !live(i));
     for (const i of l) { delete i.lv; if (i.dn) { const v = (this.mag.noms.get(Magasin.cle(i.n)) || []).map((x) => this.mag.items.get(x)).find((x) => x && x.k === 'p' && !x.z && !x.dn); if (v) i.t = v.t + 1000; } } this.mag.ecrire(l);
   }
+  dater() { // les versions d'avant la 0.1.27 donnaient la date du dépôt aux photos sans date (une seule fois ; une date corrigée à la main n'est plus « dn »)
+    if (this.etat.sansDate) return; const l = [...this.mag.items.values()].filter((i) => i.q === 'depot' && i.dn && !i.z && i.t >= DEPOTS);
+    for (const i of l) i.t = meta.SANS_DATE; this.mag.ecrire(l); this.etat.sansDate = l.length ? 'a-chercher' : 'fait'; this.sauver();
+  }
+  // la même photo est peut-être déjà là avec sa date : on la lui donne
+  async retrouver(i) {
+    try { const j = await this.mag.versions.jumelle(i); if (!j || !i.dn || i.z) return; i.t = j.t; if (!j.dn) delete i.dn; this.mag.ecrire([i]); } catch (e) { console.error('Dépôt : date non retrouvée,', e.message); }
+  }
+  async rattraper() { for (const i of [...this.mag.items.values()]) if (i.q === 'depot' && i.dn && !i.z && i.t === meta.SANS_DATE) { await this.souffler(); await this.retrouver(i); } this.etat.sansDate = 'fait'; this.sauver(); }
   appliquer(o) { if (o.i) { this.poses.delete(o.i); this.poses.set(o.i, o.j); } else if (o.lot) { this.lots.push(o.lot); if (this.lots.length > 60) this.lots.shift(); } else if (o.zip) this.zipsFaits.set(o.zip, o); }
   noter(l) { if (!l.length) return; l.forEach((o) => this.appliquer(o)); fs.appendFileSync(this.journal, l.map((o) => JSON.stringify(o)).join('\n') + '\n'); }
   sauver() { const n = this.etatF + '.neuf'; fs.writeFileSync(n, JSON.stringify(this.etat)); fs.renameSync(n, this.etatF); }
@@ -94,7 +104,7 @@ class Depot {
   }
   async souffler() { while (this.occupe()) { this.pause = true; await dors(3000); } this.pause = false; while (this.ecran()) await dors(300); }
   async passer() {
-    fs.mkdirSync(this.dossier, { recursive: true }); const l = await this.lister(); this.vider(); if (!l.length) return; this.actif = 'rangement'; this.message = ''; this.encours = { fait: 0, total: l.length, zip: '' };
+    fs.mkdirSync(this.dossier, { recursive: true }); if (this.etat.sansDate !== 'fait') await this.rattraper(); const l = await this.lister(); this.vider(); if (!l.length) return; this.actif = 'rangement'; this.message = ''; this.encours = { fait: 0, total: l.length, zip: '' };
     const T = { lot: [], albums: new Map(), sales: new Set(), bilans: new Map() }, tiges = new Set(l.filter((o) => !o.z && meta.type(o.p) === 'p').map((o) => tige(o.p)));
     try {
       for (const o of l) {
@@ -119,12 +129,17 @@ class Depot {
     } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
     const i = r.item, p = r.propre; let s = -1; try { s = fs.statSync(this.mag.chemin(p)).size; } catch (e) { /* vérifié juste après */ } if (s !== p.s) throw Object.assign(new Error('déjà connue, mais son fichier manque sur le disque'), { clair: 1 });
     if (p.lv && p.q === 'depot' && !live(p)) { delete p.lv; this.mag.ecrire([p]); }
+    if (r.nouveau && i.dn && !i.lv) await this.retrouver(i);
     if (!i.dn) T.proche = i.t;
     if (!i.m) this.minis.demander(i.id); if (x.album && !p.lv) this.classer(T, x.album, i);
     const b = T.bilans.get(x.album) || { n: 0, neuf: 0, sd: 0, lv: 0, ts: [], de: Infinity, au: 0 }; if (!p.lv) { b.n++; if (r.nouveau) b.neuf++; if (!i.dn) { b.de = Math.min(b.de, i.t); b.au = Math.max(b.au, i.t); b.ts.push(i.t); } else b.sd++; } else b.lv++; T.bilans.set(x.album, b);
     T.lot.push({ i: p.id, source: x.source });
   }
-  sansDate(m, x, T) { const d = dater(m, x.nom, x.dossiers, x.date, T.lot.length); return x.source || d.dossier || !T.proche ? d : { t: T.proche + 1000, dn: 1 }; } // dans un .zip : juste après la photo précédente, plutôt qu'à la date du jour
+  sansDate(m, x, T) { 
+    // La date d'un fichier téléchargé est celle du téléchargement : elle ne compte que si elle est ancienne. Le nom d'un .zip porte lui aussi la date du jour.
+    const vieux = x.source && x.date < Date.now() - 30 * 864e5, d = dater(m, x.nom, x.dossiers.map((n) => n.replace(/-\d{8}T\d{6}Z/, '')), vieux ? x.date : 0, T.lot.length); if (!d.dn || d.dossier || vieux) return d;
+    return { t: x.source || !T.proche ? meta.SANS_DATE : T.proche + 1000, dn: 1 }; // dans un .zip : juste après la photo précédente
+  }
   async archive(o, f, nom, P, T) {
     let tout; try { tout = await zip.sommaire(f); } catch (e) { if (GRAVES.includes(e.code)) throw e; throw Object.assign(new Error('.zip incomplet ou illisible, à télécharger de nouveau'), { clair: 1 }); }
     tout.forEach((e) => { e.nom = nfc(e.nom); });

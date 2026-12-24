@@ -98,7 +98,7 @@ class Magasin {
     if (sup.rk) it.rk = [sup.rk];
     if (sup.ds) it.ds = String(sup.ds).slice(0, 2000); if (sup.f) it.f = 1; if (sup.lv) it.lv = 1;
     const d = new Date(t), an = String(d.getUTCFullYear()), mo = an + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
-    it.p = await this.placer(tmp, path.join('Photos', an, mo), nom, s, h);
+    it.p = await this.placer(tmp, t === meta.SANS_DATE ? path.join('Photos', 'Sans date') : path.join('Photos', an, mo), nom, s, h);
     this.items.set(id, it); this.indexer(it); this.ecrire([it]);
     try {
       const d = await this.versions.chercher(it, [nom, it.tn].filter(Boolean).map(Magasin.cle));
