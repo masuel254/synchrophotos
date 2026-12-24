@@ -24,16 +24,19 @@ function albumZip(nom, dedans) {
 // copie depuis l'ordinateur coupée en route : le fichier a la bonne taille, mais sa fin n'est que du vide
 async function creux(f, n) { const T = 1 << 18; if (n < 4 * T) return false; const fh = await fsp.open(f, 'r'); try { const b = Buffer.alloc(T), { bytesRead } = await fh.read(b, 0, T, n - T); return bytesRead === T && b.every((v) => v === 0); } finally { await fh.close(); } }
 
+// la date où s'arrête un dépôt, sans se laisser tromper par quelques photos égarées bien plus tard (appareil mal réglé)
+function derniere(l) { const t = l.slice().sort((a, b) => b - a); let k = 0; for (let n = 1; n < t.length && n <= t.length * 0.03; n++) if (t[n - 1] - t[n] > 60 * 864e5) k = n; return t[k] || 0; }
+const cleZip = (n, s) => nfc(n) + '|' + s.size + '|' + Math.round(s.mtimeMs / 1000);
 class Depot {
   constructor(mag, minis, { reserve, occupe, ecran, imports, calme = 45e3 }) {
     Object.assign(this, { mag, minis, reserve, occupe, ecran, imports, calme }); this.dossier = path.join(mag.racine, 'Depot Google'); fs.mkdirSync(this.dossier, { recursive: true });
     this.journal = path.join(mag.prive, 'depot.jsonl'); this.etatF = path.join(mag.prive, 'depot-etat.json');
-    this.poses = new Map(); this.lots = []; this.vus = new Map(); this.refus = new Map(); this.videsApres = new Map(); this.actif = false; this.pause = false; this.encours = null; this.copie = 0; this.message = '';
+    this.poses = new Map(); this.lots = []; this.zipsFaits = new Map(); this.vus = new Map(); this.refus = new Map(); this.videsApres = new Map(); this.actif = false; this.pause = false; this.encours = null; this.copie = 0; this.message = '';
     this.etat = { debut: '', finis: {} }; try { Object.assign(this.etat, JSON.parse(fs.readFileSync(this.etatF, 'utf8'))); } catch (e) { /* jamais servi */ }
     let t = ''; try { t = fs.readFileSync(this.journal, 'utf8'); } catch (e) { /* jamais servi */ } t.split('\n').forEach((l) => { try { this.appliquer(JSON.parse(l)); } catch (e) { /* ligne coupée par une panne */ } });
     if (t && !t.endsWith('\n')) fs.appendFileSync(this.journal, '\n');
   }
-  appliquer(o) { if (o.i) { this.poses.delete(o.i); this.poses.set(o.i, o.j); } else if (o.lot) { this.lots.push(o.lot); if (this.lots.length > 12) this.lots.shift(); } }
+  appliquer(o) { if (o.i) { this.poses.delete(o.i); this.poses.set(o.i, o.j); } else if (o.lot) { this.lots.push(o.lot); if (this.lots.length > 60) this.lots.shift(); } else if (o.zip) this.zipsFaits.set(o.zip, o); }
   noter(l) { if (!l.length) return; l.forEach((o) => this.appliquer(o)); fs.appendFileSync(this.journal, l.map((o) => JSON.stringify(o)).join('\n') + '\n'); }
   sauver() { const n = this.etatF + '.neuf'; fs.writeFileSync(n, JSON.stringify(this.etat)); fs.renameSync(n, this.etatF); }
 
@@ -44,31 +47,38 @@ class Depot {
   resume() {
     const m = {}, der = []; let sansDate = 0;
     for (const id of this.poses.keys()) { const p = this.mag.items.get(id), i = p && this.mag.versions.principale(p); if (!i || i.z || i.x || i.lv) continue; der.push(i.id); if (i.dn) { sansDate++; continue; } const k = mois(i.t), e = m[k] = m[k] || [0, i.t, i.t]; e[0]++; if (i.t < e[1]) e[1] = i.t; if (i.t > e[2]) e[2] = i.t; }
-    let zn = 0, zs = 0; for (const z of this.zips()) { zn++; zs += z.s; }
-    return { dossier: 'SynchroPhotos/Depot Google', actif: this.actif, pause: this.pause, encours: this.encours, copie: this.copie, message: this.message, refus: [...this.refus].slice(0, 200).map(([p, r]) => ({ p, r: r.r })), zips: { n: zn, s: zs }, lots: this.lots.slice().reverse(), mois: m, sansDate, derniers: [...new Set(der.reverse())].slice(0, 10), debut: this.debut(), finis: Object.keys(this.etat.finis).sort(), libre: this.mag.libre() };
+    let zn = 0, zs = 0; for (const z of this.zips()) if (z.sur) { zn++; zs += z.s; }
+    return { dossier: 'SynchroPhotos/Depot Google', actif: this.actif, pause: this.pause, encours: this.encours, copie: this.copie, message: this.message, refus: [...this.refus].slice(0, 200).map(([p, r]) => ({ p, r: r.r })), zips: { n: zn, s: zs }, lots: this.lots.slice(-12).reverse(), arret: this.arret(), mois: m, sansDate, derniers: [...new Set(der.reverse())].slice(0, 10), debut: this.debut(), finis: Object.keys(this.etat.finis).sort(), libre: this.mag.libre() };
   }
   regler(o) {
     const bon = (x) => /^(19|20)\d\d-(0[1-9]|1[0-2])$/.test(x || '');
     if (bon(o.debut)) this.etat.debut = o.debut;
     if (bon(o.mois)) { if (o.fini === false) delete this.etat.finis[o.mois]; else { this.etat.finis[o.mois] = Date.now(); if (o.avant) for (let k = this.debut(); k < o.mois; k = Depot.suivant(k)) this.etat.finis[k] = this.etat.finis[k] || Date.now(); } }
-    if (o.supprimerZips) for (const z of this.zips()) fs.unlinkSync(z.f);
+    if (/^(19|20)\d\d-\d\d-\d\d$/.test(o.arret || '') && Date.parse(o.arret + 'T00:00:00Z')) this.etat.arret = { t: Date.parse(o.arret + 'T00:00:00Z'), j: Date.now() };
+    if (o.supprimerZips) for (const z of this.zips()) if (z.sur) fs.unlinkSync(z.f); // seulement ceux dont tout le contenu a été rangé et noté
     if (o.relire) { this.refus.clear(); this.message = ''; } this.sauver();
   }
+  // là où il s'est arrêté : la date la plus récente du dernier dépôt, ou celle qu'il a donnée lui-même s'il n'a rien posé de plus récent depuis
+  arret() {
+    const d = this.lots.filter((l) => l.au), l = d.some((x) => !x.a) ? d.filter((x) => !x.a) : d, A = this.etat.arret, fin = l.length ? l[l.length - 1].j : 0;
+    const r = l.filter((x) => (A ? x.j > A.j : x.j > fin - 12 * 3600e3)).map((x) => x.ar || x.au); if (A) r.push(A.t); return r.length ? Math.max(...r) : 0;
+  }
   static suivant(k) { const [a, m] = k.split('-').map(Number); return m === 12 ? (a + 1) + '-01' : a + '-' + String(m + 1).padStart(2, '0'); }
-  zips() { const d = path.join(this.dossier, RANGES); try { return fs.readdirSync(d).filter((n) => /\.zip$/i.test(n)).map((n) => { const f = path.join(d, n); return { f, s: fs.statSync(f).size }; }); } catch (e) { return []; } }
+  zips() { const d = path.join(this.dossier, RANGES); try { return fs.readdirSync(d).filter((n) => /\.zip$/i.test(n)).map((n) => { const f = path.join(d, n); const s = fs.statSync(f), z = this.zipsFaits.get(cleZip(n, s)); return { f, s: s.size, sur: !!z && !z.ig }; }); } catch (e) { return []; } }
 
   // ---------- Le rangement ----------
   async lister() { // ce qui est posé, et ce qui ne bouge plus depuis un moment (une copie depuis l'ordinateur peut durer)
     const out = []; let copie = 0; const presents = new Set(), t = Date.now(), voir = async (rel) => {
       for (const d of await fsp.readdir(path.join(this.dossier, rel), { withFileTypes: true })) {
-        const p = rel ? rel + '/' + d.name : d.name; if (IGNORE.test(d.name) || p === RANGES) continue; if (d.isDirectory()) { await voir(p); continue; } if (!d.isFile()) continue;
+        const p = rel ? rel + '/' + d.name : d.name; if (IGNORE.test(d.name)) continue; if (d.isDirectory()) { await voir(p); continue; } if (!d.isFile()) continue;
         if (PARTIEL.test(d.name)) { try { if (t - (await fsp.stat(path.join(this.dossier, p))).mtimeMs < 10 * 60e3) copie++; } catch (e) { /* téléchargement terminé entre-temps */ } continue; } if (/\.(json|txt|ini|html?)$/i.test(d.name)) continue; let s; try { s = await fsp.stat(path.join(this.dossier, p)); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+        if (rel === RANGES && this.zipsFaits.has(cleZip(d.name, s))) continue; // un .zip posé là par erreur est rangé comme les autres
         presents.add(p); const g = s.size + '|' + s.mtimeMs + '|' + s.ctimeMs, v = this.vus.get(p); if (!v || v.g !== g) { this.vus.set(p, { g, t }); this.refus.delete(p); copie++; continue; } if (this.refus.has(p)) continue; if (t - v.t < this.calme) { copie++; continue; }
         const z = /\.zip$/i.test(d.name); if (!z && !meta.type(d.name)) { this.refus.set(p, { r: 'ni photo, ni vidéo, ni .zip' }); continue; } if (!s.size) { this.refus.set(p, { r: 'fichier vide' }); continue; }
         out.push({ p, z, s: s.size, m: s.mtimeMs, g });
       }
     };
-    await voir(''); for (const p of [...this.vus.keys()]) if (!presents.has(p)) { this.vus.delete(p); this.refus.delete(p); }
+    await voir(''); for (const p of [...this.vus.keys()]) if (!presents.has(p)) { this.vus.delete(p); if (!/gardé$/.test(this.refus.get(p)?.r || '')) this.refus.delete(p); }
     this.copie = copie; return out.sort((a, b) => a.p.localeCompare(b.p, 'fr', { numeric: true }));
   }
   tic() {
@@ -81,16 +91,17 @@ class Depot {
     const T = { lot: [], albums: new Map(), sales: new Set(), bilans: new Map() }, tiges = new Set(l.filter((o) => !o.z && meta.type(o.p) === 'p').map((o) => tige(o.p)));
     try {
       for (const o of l) {
-        await this.souffler(); const t0 = Date.now(), P = o.p.split('/'), nom = P.pop(), f = path.join(this.dossier, o.p);
+        await this.souffler(); const t0 = Date.now(), P = o.p.split('/'), nom = P.pop(), f = path.join(this.dossier, o.p); if (P[0] === RANGES) P.shift();
         try {
           if (o.z) await this.archive(o, f, nom, P, T);
           else { await this.un(T, { nom, taille: o.s, flux: () => fs.createReadStream(f, { highWaterMark: 1 << 18 }), dossiers: P, date: o.m, album: P.length ? nomAlbum(P[0]) : '', lv: meta.type(nom) === 'v' && tiges.has(tige(o.p)), source: { f, o } }); }
         } catch (e) { if (GRAVES.includes(e.code)) throw e; this.refus.set(o.p, { r: e.clair ? e.message : 'fichier illisible' }); console.error('Dépôt : un fichier non rangé,', e.code || e.message); }
         this.encours.fait++; if (T.lot.length >= 20) this.solder(T); await dors(Math.min(2000, 10 + (Date.now() - t0) * 0.3)); // laisser le disque aux caméras
       }
-    } finally { this.solder(T); const j = Date.now(); this.noter([...T.bilans].map(([a, b]) => ({ lot: Object.assign({ j, a }, b) }))); }
+    } finally { this.solder(T); this.bilan(T); }
     this.vider();
   }
+  bilan(T, z) { const j = Date.now(); this.noter([...T.bilans].map(([a, b]) => ({ lot: Object.assign({ j, a, z }, b, { ts: undefined, ar: derniere(b.ts) }) }))); T.bilans = new Map(); }
   async un(T, x) {
     if (this.mag.libre() < x.taille + this.reserve) throw Object.assign(new Error('plus assez de place'), { code: 'ENOSPC' });
     const tmp = path.join(this.mag.tmp, 'dep-' + process.pid + '-' + crypto.randomBytes(4).toString('hex')), h = crypto.createHash('sha256'); let n = 0, r;
@@ -102,7 +113,7 @@ class Depot {
     const i = r.item, p = r.propre; let s = -1; try { s = fs.statSync(this.mag.chemin(p)).size; } catch (e) { /* vérifié juste après */ } if (s !== p.s) throw Object.assign(new Error('déjà connue, mais son fichier manque sur le disque'), { clair: 1 });
     if (p.lv && p.d > 4) { delete p.lv; this.mag.ecrire([p]); } // même nom qu'une photo, mais trop longue pour une Live Photo : c'est une vraie vidéo
     if (!i.m) this.minis.demander(i.id); if (x.album && !p.lv) this.classer(T, x.album, i);
-    const b = T.bilans.get(x.album) || { n: 0, neuf: 0, de: Infinity, au: 0 }; if (!p.lv) { b.n++; if (r.nouveau) b.neuf++; if (!i.dn) { b.de = Math.min(b.de, i.t); b.au = Math.max(b.au, i.t); } T.bilans.set(x.album, b); }
+    const b = T.bilans.get(x.album) || { n: 0, neuf: 0, sd: 0, ts: [], de: Infinity, au: 0 }; if (!p.lv) { b.n++; if (r.nouveau) b.neuf++; if (!i.dn) { b.de = Math.min(b.de, i.t); b.au = Math.max(b.au, i.t); b.ts.push(i.t); } else b.sd++; T.bilans.set(x.album, b); }
     T.lot.push({ i: p.id, source: x.source });
   }
   async archive(o, f, nom, P, T) {
@@ -110,14 +121,16 @@ class Depot {
     tout.forEach((e) => { e.nom = nfc(e.nom); });
     if (tout.some((e) => /^takeout\//i.test(e.nom))) { const c = path.join(this.imports, nom); if (fs.existsSync(c)) throw Object.assign(new Error('export Google déjà présent dans « Import Google »'), { clair: 1 }); fs.renameSync(f, c); this.message = nom + ' est un export complet de Google : il est passé dans « Import Google ». Lance l\'import depuis sa page.'; return; }
     const med = tout.filter((e) => { const b = path.posix.basename(e.nom); return meta.type(b) && !b.startsWith('._') && e.us; }); if (!med.length) throw Object.assign(new Error('.zip sans photo ni vidéo'), { clair: 1 });
-    const tiges = new Set(med.filter((e) => meta.type(e.nom) === 'p').map((e) => tige(e.nom))), noms = new Set(med.map((e) => tige(path.posix.basename(e.nom)))), az = albumZip(nom, noms); let rates = 0; Object.assign(this.encours, { zip: nom, zf: 0, zt: med.length });
+    const tiges = new Set(med.filter((e) => meta.type(e.nom) === 'p').map((e) => tige(e.nom))), noms = new Set(med.map((e) => tige(path.posix.basename(e.nom)))), az = albumZip(nom, noms); let rates = 0; this.solder(T); this.bilan(T); const n = nom.replace(/\.zip$/i, ''), autres = tout.filter((e) => e.us && !med.includes(e) && !/\.(json|txt|html?)$/i.test(e.nom) && !IGNORE.test(path.posix.basename(e.nom))); Object.assign(this.encours, { zip: nom, zf: 0, zt: med.length });
     for (const e of med) {
       await this.souffler(); const t0 = Date.now(), D = e.nom.split('/'), b = D.pop(), a = (P.length && nomAlbum(P[0])) || (D.length && nomAlbum(D[D.length - 1])) || az;
       try { await this.un(T, { nom: b, taille: e.us, flux: () => zip.ouvrir(f, e), dossiers: [...P, nom.replace(/\.zip$/i, ''), ...D], date: Date.now(), album: a, lv: meta.type(b) === 'v' && tiges.has(tige(e.nom)) }); } catch (x) { if (GRAVES.includes(x.code)) throw x; rates++; console.error('Dépôt : un fichier du .zip non rangé,', x.message); }
       this.encours.zf++; if (T.lot.length >= 20) this.solder(T); await dors(Math.min(2000, 10 + (Date.now() - t0) * 0.3));
     }
-    this.solder(T); this.encours.zip = ''; if (rates) throw Object.assign(new Error(rates + ' sur ' + med.length + ' non rangés, .zip à télécharger de nouveau'), { clair: 1 });
-    const d = path.join(this.dossier, RANGES); fs.mkdirSync(d, { recursive: true }); let c = path.join(d, nom); for (let k = 2; fs.existsSync(c); k++) c = path.join(d, nom.replace(/\.zip$/i, '') + ' (' + k + ').zip'); fs.renameSync(f, c); this.apres(P);
+    this.solder(T); this.encours.zip = ''; const neuf = [...T.bilans.values()].reduce((s, b) => s + b.neuf, 0); this.bilan(T, n); if (rates) throw Object.assign(new Error(rates + ' sur ' + med.length + ' non rangés, .zip à télécharger de nouveau'), { clair: 1 });
+    const d = path.join(this.dossier, RANGES), ici = path.dirname(f) === d; fs.mkdirSync(d, { recursive: true }); let c = path.join(d, nom); for (let k = 2; !ici && fs.existsSync(c); k++) c = path.join(d, nom.replace(/\.zip$/i, '') + ' (' + k + ').zip'); if (!ici) { fs.renameSync(f, c); this.apres(P); }
+    this.noter([{ zip: cleZip(path.basename(c), fs.statSync(c)), n: med.length, neuf, ig: autres.length || undefined }]);
+    if (autres.length) this.refus.set(o.p, { r: autres.length + (autres.length > 1 ? ' fichiers non repris' : ' fichier non repris') + ' dans ce .zip (' + [...new Set(autres.map((e) => path.extname(e.nom).toLowerCase() || 'sans type'))].slice(0, 5).join(', ') + '). Le .zip est gardé' });
   }
   classer(T, nom, i) {
     let a = this.mag.albums.get(T.albums.get(nom)); if (!a || a.z) { const k = nu(nom); a = this.mag.albumNomme(nom) || [...this.mag.albums.values()].find((x) => !x.z && (x.nom === nom || (k && nu(x.nom) === k))); if (!a) { a = this.mag.album(nom); this.mag.ecrire([a]); } T.albums.set(nom, a.id); }
@@ -132,4 +145,4 @@ class Depot {
     for (const [d, t] of [...this.videsApres].sort((a, b) => b[0].length - a[0].length)) { if (Date.now() - t < 10 * 60e3) continue; this.videsApres.delete(d); try { fs.rmdirSync(path.join(this.dossier, d)); } catch (e) { /* pas vide, ou déjà parti */ } }
   }
 }
-module.exports = { Depot, nomAlbum, albumZip };
+module.exports = { Depot, derniere, nomAlbum, albumZip };
