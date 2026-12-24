@@ -1,0 +1,129 @@
+// Essai de reconnaissance des personnes : cherche les visages de 100 photos, la nuit, et mesure le temps et la mémoire.
+// Programme à part, lancé par le système (synchrophotos-visages.timer), avec sa propre limite de mémoire et sans aucun accès au réseau : rien ne sort de la maison.
+// Il s'arrête de lui-même si les caméras ou la mémoire en souffrent, et attend quand SynchroPhotos range ou reçoit des photos. Il reprend où il en était la nuit suivante.
+// Modèles : YuNet (visages, licence MIT) et SFace (reconnaissance, Apache 2.0), du dépôt opencv_zoo. Moteur : onnxruntime (MIT).
+'use strict';
+const fs = require('fs'), os = require('os'), path = require('path'), { execFile } = require('child_process');
+const COTE = 640, LU = 1280, SEUIL = 0.8, N = 112;
+// place des yeux, du nez et de la bouche dans un visage remis droit
+const REF = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
+
+function lirePpm(b) {
+  let p = 0; const v = [];
+  while (v.length < 4) { while (b[p] <= 32) p++; if (b[p] === 35) { while (b[p] !== 10) p++; continue; } let s = ''; while (b[p] > 32) s += String.fromCharCode(b[p++]); v.push(s); }
+  return { w: +v[1], h: +v[2], c: v[0] === 'P5' ? 1 : 3, d: b.subarray(p + 1) };
+}
+// un point de l'image, entre quatre pixels ; « ordre » : place du rouge, du vert et du bleu dans la sortie
+function point(im, x, y, ordre, sortie, k, plan) {
+  const X = Math.floor(x), Y = Math.floor(y), a = x - X, b = y - Y, { w, h, c, d } = im;
+  for (let q = 0; q < 3; q++) {
+    const g = (i, j) => (i < 0 || j < 0 || i >= w || j >= h ? 0 : d[(j * w + i) * c + (c === 1 ? 0 : q)]);
+    sortie[ordre[q] * plan + k] = (g(X, Y) * (1 - a) + g(X + 1, Y) * a) * (1 - b) + (g(X, Y + 1) * (1 - a) + g(X + 1, Y + 1) * a) * b;
+  }
+}
+// rotation, taille et déplacement qui amènent les cinq repères d'un visage sur REF ; rend le chemin inverse
+function redresser(p) {
+  let mx = 0, my = 0, rx = 0, ry = 0, a = 0, b = 0, n = 0;
+  for (let i = 0; i < 5; i++) { mx += p[i][0] / 5; my += p[i][1] / 5; rx += REF[i][0] / 5; ry += REF[i][1] / 5; }
+  for (let i = 0; i < 5; i++) { const x = p[i][0] - mx, y = p[i][1] - my, u = REF[i][0] - rx, v = REF[i][1] - ry; a += u * x + v * y; b += u * y - v * x; n += u * u + v * v; }
+  a /= n; b /= n; return (u, v) => [a * (u - rx) - b * (v - ry) + mx, b * (u - rx) + a * (v - ry) + my];
+}
+function trier(F) { // un seul cadre par visage
+  const K = []; F.sort((a, b) => b.s - a.s);
+  for (const g of F) if (K.every((q) => { const l = Math.max(0, Math.min(g.x + g.w, q.x + q.w) - Math.max(g.x, q.x)), h = Math.max(0, Math.min(g.y + g.h, q.y + q.h) - Math.max(g.y, q.y)), I = l * h; return I / (g.w * g.h + q.w * q.h - I) < 0.3; })) K.push(g);
+  return K;
+}
+
+class Chercheur {
+  static async ouvrir(moteur) {
+    const c = new Chercheur(), ort = c.ort = require(path.join(moteur, 'node_modules', 'onnxruntime-node')); ort.env.logLevel = 'error';
+    const o = { intraOpNumThreads: 1, interOpNumThreads: 1, enableCpuMemArena: false, logSeverityLevel: 3 };
+    c.det = await ort.InferenceSession.create(path.join(moteur, 'yunet.onnx'), o); c.rec = await ort.InferenceSession.create(path.join(moteur, 'sface.onnx'), o);
+    return c;
+  }
+  async lire(f) {
+    const t = path.join(os.tmpdir(), 'visage-' + process.pid + '.ppm');
+    try {
+      await new Promise((ok, ko) => execFile('vipsthumbnail', [f, '--vips-concurrency=1', '-s', LU + 'x' + LU + '>', '-o', t], { timeout: 120000 }, (e) => (e ? ko(new Error('image illisible')) : ok())));
+      return lirePpm(fs.readFileSync(t));
+    } finally { fs.rmSync(t, { force: true }); }
+  }
+  async visages(f) {
+    const im = await this.lire(f), e = Math.min(1, COTE / Math.max(im.w, im.h)), A = new Float32Array(3 * COTE * COTE), F = [];
+    for (let y = 0; y < Math.floor(im.h * e); y++) for (let x = 0; x < Math.floor(im.w * e); x++) point(im, (x + 0.5) / e - 0.5, (y + 0.5) / e - 0.5, [2, 1, 0], A, y * COTE + x, COTE * COTE);
+    const r = await this.det.run({ [this.det.inputNames[0]]: new this.ort.Tensor('float32', A, [1, 3, COTE, COTE]) }), borne = (x) => Math.min(1, Math.max(0, x));
+    for (const s of [8, 16, 32]) {
+      const c = r['cls_' + s].data, o = r['obj_' + s].data, b = r['bbox_' + s].data, k = r['kps_' + s].data, W = COTE / s;
+      for (let i = 0; i < W * W; i++) {
+        const sc = Math.sqrt(borne(c[i]) * borne(o[i])); if (sc < SEUIL) continue;
+        const X = i % W, Y = Math.floor(i / W), w = Math.exp(b[i * 4 + 2]) * s, h = Math.exp(b[i * 4 + 3]) * s;
+        F.push({ s: sc, x: ((X + b[i * 4]) * s - w / 2) / e, y: ((Y + b[i * 4 + 1]) * s - h / 2) / e, w: w / e, h: h / e, p: [0, 1, 2, 3, 4].map((q) => [(X + k[i * 10 + q * 2]) * s / e, (Y + k[i * 10 + q * 2 + 1]) * s / e]) });
+      }
+    }
+    const l = [];
+    for (const g of trier(F)) {
+      const de = redresser(g.p), X = new Float32Array(3 * N * N); for (let v = 0; v < N; v++) for (let u = 0; u < N; u++) { const [x, y] = de(u, v); point(im, x, y, [0, 1, 2], X, v * N + u, N * N); }
+      const q = await this.rec.run({ [this.rec.inputNames[0]]: new this.ort.Tensor('float32', X, [1, 3, N, N]) }), d = Array.from(q[this.rec.outputNames[0]].data), n = Math.hypot(...d);
+      l.push({ s: +g.s.toFixed(2), b: [g.x / im.w, g.y / im.h, g.w / im.w, g.h / im.h].map((z) => +z.toFixed(4)), c: Math.round(Math.min(g.w, g.h)), v: d.map((z) => +(z / n).toFixed(4)) });
+    }
+    return l;
+  }
+}
+
+// ---------- Ce que l'on surveille ----------
+const lisible = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { return ''; } };
+const dispo = () => Math.round((+(/MemAvailable:\s+(\d+)/.exec(lisible('/proc/meminfo')) || [])[1] || 0) / 1024); // Mo encore libres dans la machine
+const groupe = () => '/sys/fs/cgroup' + ((/^0::(.*)$/m.exec(lisible('/proc/self/cgroup')) || [])[1] || '/introuvable');
+const memoire = () => Math.round((+lisible(groupe() + '/memory.peak') || +lisible(groupe() + '/memory.current') || process.memoryUsage().rss) / 1048576);
+const processeur = () => { const m = /usage_usec (\d+)/.exec(lisible(groupe() + '/cpu.stat')), u = process.resourceUsage(); return m ? +m[1] / 1000 : (u.userCPUTime + u.systemCPUTime) / 1000; };
+function cameras() { // enregistrements en cours
+  let n = 0; for (const p of fs.readdirSync('/proc')) if (/^\d+$/.test(p)) { const c = lisible('/proc/' + p + '/cmdline'); if (/^(\S*\/)?ffmpeg\0/.test(c) && c.includes('segment_atclocktime')) n++; } return n;
+}
+const dors = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// une photo sur n, de la plus ancienne à la plus récente : toutes les époques sont essayées
+function choisir(catalogue, mini, combien) {
+  const m = new Map(); for (const l of lisible(catalogue).split('\n')) { if (!l) continue; let o; try { o = JSON.parse(l); } catch (e) { continue; } if (o.id) { if (o.k === 'p' && o.m === 1 && !o.z && !o.x && !o.vd && !/\.(png|gif)$/i.test(o.n)) m.set(o.id, o.t); else m.delete(o.id); } }
+  const l = [...m].sort((a, b) => a[1] - b[1]).map((x) => x[0]), pas = Math.max(1, l.length / (combien * 1.2)), r = []; // un peu plus que nécessaire : certaines n'ont pas encore d'image d'écran
+  for (let k = 0; k < l.length && r.length < combien; k += pas) { const id = l[Math.floor(k)]; if (!r.includes(id) && fs.existsSync(path.join(mini, id.slice(0, 2), id + '-m.jpg'))) r.push(id); }
+  return { ids: r, stock: l.length };
+}
+
+async function essai({ racine, moteur, combien = 100, pause = 30000, minDepart = 380, minMarche = 90 }) {
+  const prive = path.join(racine, '.synchro'), dos = path.join(prive, 'visages'), etatF = path.join(dos, 'etat.json'), res = path.join(dos, 'essai.jsonl'), mini = path.join(prive, 'mini');
+  fs.mkdirSync(dos, { recursive: true }); let e = {}; try { e = JSON.parse(fs.readFileSync(etatF, 'utf8')); } catch (x) { /* premier essai */ }
+  if (e.etat === 'fini' || e.etat === 'abandon') return e;
+  const sauver = (o) => { Object.assign(e, o, { tic: Date.now() }); const n = etatF + '.neuf'; fs.writeFileSync(n, JSON.stringify(e)); fs.renameSync(n, etatF); };
+  const arreter = (raison) => { sauver({ etat: e.nuits >= 3 ? 'abandon' : 'arret', raison }); return e; };
+  if (e.nuits >= 5) { sauver({ etat: 'abandon', raison: 'Interrompu cinq nuits de suite.' }); return e; } // coupé à chaque fois par la limite de mémoire
+  const libre = dispo(); sauver({ etat: 'marche', raison: '', nuits: (e.nuits || 0) + 1, libreDepart: libre, libreMin: Math.min(e.libreMin || Infinity, libre) });
+  process.once('SIGTERM', () => { arreter('Interrompu, la suite viendra la nuit prochaine.'); process.exit(0); });
+  if (libre < minDepart) return arreter('Pas assez de mémoire libre : ' + libre + ' Mo.');
+  let cam = Infinity; for (let k = 0; k < 3; k++) { cam = Math.min(cam, cameras()); await dors(pause / 15); } sauver({ cameras: cam });
+  if (!e.ids || !e.ids.length) { const c = choisir(path.join(prive, 'catalogue.jsonl'), mini, combien); if (!c.ids.length) return arreter('Aucune photo à essayer pour le moment.'); sauver({ ids: c.ids, stock: c.stock, total: c.ids.length }); }
+  const faits = new Map(); for (const l of lisible(res).split('\n')) { try { const o = JSON.parse(l); faits.set(o.id, o); } catch (x) { /* ligne coupée par une panne */ } }
+  if (faits.size) fs.appendFileSync(res, '\n'); // après une coupure, repartir sur une ligne propre
+  const bilan = () => { const l = [...faits.values()], bon = l.filter((o) => !o.rate), moy = (k) => (bon.length ? Math.round(bon.reduce((s, o) => s + o[k], 0) / bon.length) : 0); return { faits: l.length, rates: l.length - bon.length, visages: bon.reduce((s, o) => s + o.f.length, 0), avec: bon.filter((o) => o.f.length).length, ms: moy('ms'), cpu: moy('cpu'), memoire: Math.max(e.memoire || 0, memoire()) }; };
+  let manque = 0, vu = 0; const garde = () => { // rend une raison d'arrêter, ou rien
+    const l = dispo(); if (l < (e.libreMin || Infinity)) e.libreMin = l; if (l < minMarche) return 'Mémoire presque pleine : ' + l + ' Mo libres.';
+    if (Date.now() - vu >= pause) { vu = Date.now(); manque = cameras() < cam ? manque + 1 : 0; if (manque >= 5) return 'Une caméra n\'enregistrait plus.'; } return '';
+  };
+  const occupe = () => { try { return Date.now() - fs.statSync(path.join(dos, 'occupe')).mtimeMs < Math.max(90000, pause * 3); } catch (x) { return false; } };
+  const c = await Chercheur.ouvrir(moteur);
+  for (const id of e.ids) {
+    if (faits.has(id)) continue; let r;
+    while (occupe()) { if ((r = garde())) return arreter(r); sauver({ pause: true }); await dors(pause); }
+    if ((r = garde())) return arreter(r);
+    const t = Date.now(), u = processeur(); let o; try { const f = await c.visages(path.join(mini, id.slice(0, 2), id + '-m.jpg')); o = { id, f, ms: Date.now() - t, cpu: Math.round(processeur() - u) }; } catch (x) { o = { id, f: [], rate: 1 }; }
+    fs.appendFileSync(res, JSON.stringify(o) + '\n'); faits.set(id, o); sauver(Object.assign({ pause: false }, bilan()));
+  }
+  sauver(Object.assign({ etat: 'fini', fin: Date.now(), pause: false }, bilan())); return e;
+}
+module.exports = { Chercheur, choisir, essai, redresser, trier, lirePpm };
+
+if (require.main === module) {
+  const racine = process.env.SP_DOSSIER; if (!racine || !fs.existsSync(path.join(racine, '.synchro', 'disque'))) { console.error('Disque de la Freebox absent.'); process.exit(0); }
+  const n = (x) => +process.env[x] || undefined;
+  essai({ racine, moteur: process.env.SP_MOTEUR, combien: n('SP_COMBIEN'), pause: n('SP_PAUSE_MS'), minDepart: n('SP_MIN_DEPART') }).then((e) => { console.log('Visages : ' + e.etat + ', ' + (e.faits || 0) + ' sur ' + (e.total || 0) + (e.raison ? ', ' + e.raison : '')); process.exit(0); })
+    .catch((x) => { console.error('Visages :', x.message); const f = path.join(racine, '.synchro', 'visages', 'etat.json'); try { const e = JSON.parse(fs.readFileSync(f, 'utf8')); e.etat = e.nuits >= 3 ? 'abandon' : 'arret'; e.raison = 'Le programme de reconnaissance n\'a pas démarré.'; e.detail = String(x.message).slice(0, 300); e.tic = Date.now(); fs.writeFileSync(f, JSON.stringify(e)); } catch (y) { /* disque absent */ } process.exit(1); });
+}

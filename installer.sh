@@ -142,4 +142,69 @@ if ! grep -q SynchroPhotos $CADDY; then
   cat $T/caddy2 > $CADDY
   if ! systemctl reload caddy || ! curl -fsS --max-time 10 -o /dev/null http://127.0.0.1:$RELAIS/ping; then cat $T/caddy > $CADDY; systemctl reload caddy; fin "https remis comme avant"; fi
 fi
+
+# Essai de reconnaissance des personnes : un programme à part, la nuit, avec sa propre limite de mémoire et sans réseau. Un échec ici ne gêne rien d'autre.
+VIS=$Z/opt/synchrophotos-visages; ETAT="$D/.synchro/visages"
+ORT="${SP_ORT:-https://registry.npmjs.org}"; ZOO="${SP_ZOO:-https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models}"
+prendre() { curl -fsSL --max-time 900 "$1" -o "$2" && [ "$(sha256sum "$2" | cut -d' ' -f1)" = "$3" ]; }
+visages() {
+  local A N E=$VIS.neuf P="$ETAT/moteur.tmp"
+  case "$(uname -m)" in aarch64) A=arm64;; x86_64) A=x64;; *) return 1;; esac
+  if [ ! -f $VIS/pret ]; then
+    N=$(cat $VIS.essais 2>/dev/null || echo 0); [ "$N" -lt 3 ] || return 1   # trois téléchargements ratés : on n'insiste pas
+    echo $((N + 1)) > $VIS.essais
+    [ "$(df -Pm "$Z/opt" | awk 'NR==2{print $4}')" -gt 400 ] || return 1
+    mkdir -p "$ETAT"; rm -rf $E; mkdir -p $E/node_modules/onnxruntime-node $E/node_modules/onnxruntime-common
+    prendre "$ORT/onnxruntime-node/-/onnxruntime-node-1.31.1.tgz" "$P" d7a3de2b1bba92614abc74af909cc0ba4f4dd5347735418794edeb58cfef2d22 && tar -xzf "$P" -C $E/node_modules/onnxruntime-node --strip-components=1 --wildcards package/package.json 'package/dist/*.js' "package/bin/napi-v6/linux/$A/*" \
+      && prendre "$ORT/onnxruntime-common/-/onnxruntime-common-1.31.1.tgz" "$P" 967acac0c2a22122461e526aeda07305da7289d94f276920d8a6919483f07bfc && tar -xzf "$P" -C $E/node_modules/onnxruntime-common --strip-components=1 --wildcards package/package.json 'package/dist/cjs/*' \
+      && prendre "$ZOO/face_detection_yunet/face_detection_yunet_2023mar.onnx" $E/yunet.onnx 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4 \
+      && prendre "$ZOO/face_recognition_sface/face_recognition_sface_2021dec.onnx" $E/sface.onnx 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79 \
+      || { rm -rf "$P" $E; return 1; }
+    rm -f "$P"; : > $E/pret; rm -rf $VIS; mv $E $VIS
+  fi
+  cat > $T/visages.service <<FIN
+[Unit]
+Description=SynchroPhotos : essai de reconnaissance des personnes
+RequiresMountsFor="$MNT"
+[Service]
+Type=oneshot
+Environment=TZ=Europe/Paris SP_MOTEUR=/opt/synchrophotos-visages
+Environment="SP_DOSSIER=$D"
+ExecStart=/usr/bin/node --max-old-space-size=120 /opt/synchrophotos/serveur/visages.js
+TimeoutStartSec=5h
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=5
+CPUQuota=15%
+MemoryHigh=300M
+MemoryMax=340M
+MemorySwapMax=0
+OOMScoreAdjust=1000
+TasksMax=40
+PrivateNetwork=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_CHOWN
+InaccessiblePaths=-/etc/relais
+ReadWritePaths="$ETAT"
+FIN
+  cat > $T/visages.timer <<FIN
+[Unit]
+Description=SynchroPhotos : essai de reconnaissance des personnes, la nuit
+[Timer]
+OnCalendar=*-*-* 01:30:00 Europe/Paris
+[Install]
+WantedBy=timers.target
+FIN
+  mkdir -p "$ETAT"; [ -f "$ETAT/etat.json" ] || echo '{"etat":"prevu"}' > "$ETAT/etat.json"
+  local C=0 u; for u in service timer; do cmp -s $T/visages.$u $UNITS/synchrophotos-visages.$u || { install -m 644 $T/visages.$u $UNITS/synchrophotos-visages.$u; C=1; }; done
+  [ $C = 0 ] || { systemctl daemon-reload; systemctl enable synchrophotos-visages.timer >/dev/null 2>&1; systemctl restart synchrophotos-visages.timer; }
+}
+# Pas pendant un envoi, ni quand quelqu'un attend devant le bouton « Mettre à jour maintenant » : la minuterie suivante s'en charge.
+[ "${1:-}" = suite ] || occupe || visages || echo "SynchroPhotos : essai des visages non installé"
 fin "en marche ($(tr -d '{}"\n' < $OPT/appli/version.json))"
