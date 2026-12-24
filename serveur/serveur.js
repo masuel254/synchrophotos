@@ -14,6 +14,7 @@ const rep = new Reprise(mag, minis, comp, { reserve: RESERVE, occupe: () => suiv
 const paquet = mag.paquet = new Paquet(mag, { reserve: RESERVE }), lecture = { n: 0, ms: 0, t: 0 }; // lecture : temps moyen pour servir une vignette
 paquet.calme = () => suivi.repos() > 20e3 && Date.now() - lecture.t > 1500 && !minis.actif && !imp.actif && !rep.actif && !comp.actif && dep.actif !== 'rangement'; // ni copie, ni photos en train de défiler
 const dep = new Depot(mag, minis, { reserve: RESERVE, imports: imp.dossier, calme: +process.env.SP_DEPOT_CALME || undefined, occupe: () => suivi.repos() < 60e3 || imp.actif || !!rep.actif || comp.actif, ecran: () => minis.presse.size > 0 });
+const ctl = new (require('./controle').Controle)(mag, { occupe: () => suivi.repos() < 60e3 || Date.now() - lecture.t < 5e3 || imp.actif || !!rep.actif || comp.actif || dep.actif === 'rangement' || minis.presse.size > 0 }); // tous les fichiers relus une fois, au calme
 // Essai des visages (visages.js, un programme à part) : on lui dit d'attendre pendant un envoi, un rangement ou une visite dans l'appli, et on lit son bilan.
 const VIS = path.join(mag.prive, 'visages');
 setInterval(() => { if ((suivi.repos() < 5 * 60e3 || Date.now() - lecture.t < 60e3 || minis.actif || imp.actif || rep.actif || comp.actif || dep.actif === 'rangement') && fs.existsSync(VIS)) fs.writeFile(path.join(VIS, 'occupe'), '', () => {}); }, 20e3);
@@ -58,6 +59,9 @@ function json(req, res, o, code = 200) {
 function corps(req, max = 2e6) { return new Promise((ok, ko) => { const c = []; let n = 0; req.on('data', (b) => { n += b.length; if (n > max) { ko(new Refus(413, 'trop gros')); req.destroy(); } else c.push(b); }); req.on('end', () => ok(Buffer.concat(c))); req.on('error', ko); req.on('aborted', () => ko(new Refus(400, 'coupé'))); }); }
 async function lireJson(req) { try { const o = JSON.parse((await corps(req)).toString('utf8') || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { if (e instanceof Refus) throw e; throw new Refus(400, 'demande illisible'); } }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.heic': 'image/heic', '.heif': 'image/heif', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.3gp': 'video/3gpp', '.txt': 'text/plain; charset=utf-8' };
+// image d'écran coupée par une panne de courant : elle n'a pas sa marque de fin, on la refait (vérifié une fois par image)
+const entieres = new Set();
+async function finie(f) { let fh; try { fh = await fsp.open(f, 'r'); const { size } = await fh.stat(), b = Buffer.alloc(2); await fh.read(b, 0, 2, Math.max(0, size - 2)); return b[0] === 0xff && b[1] === 0xd9; } catch (e) { return e.code === 'ENOENT'; } finally { if (fh) await fh.close(); } }
 function fichier(req, res, f, st, h) {
   h = Object.assign({ 'Content-Type': MIME[path.extname(f).toLowerCase()] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Last-Modified': st.mtime.toUTCString() }, SUR, h);
   let a = 0, b = st.size - 1, code = 200; const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
@@ -199,6 +203,7 @@ async function api(req, res, u, p) {
   if (p === 'import' && M === 'GET') return oui(imp.resume());
   if (p === 'import' && M === 'POST') { const o = await lireJson(req); if (o.supprimer) imp.supprimer(String(o.supprimer)); else imp.demander(o); return oui(imp.resume()); }
   if (p === 'depot' && M === 'GET') return oui(dep.resume());
+  if (p === 'controle' && M === 'GET') return oui(ctl.resume());
   if (p === 'depot/periode' && M === 'POST') { const o = await lireJson(req); return oui(dep.periode((Array.isArray(o.ids) ? o.ids : []).slice(0, 5000).map(String))); }
   if (p === 'depot' && M === 'POST') { dep.regler(await lireJson(req)); return oui(dep.resume()); }
   if (p === 'maj' && M === 'GET') return oui(await maj.etat());
@@ -207,7 +212,7 @@ async function api(req, res, u, p) {
     if (e.neuve !== e.ici) maj.demander(); return oui(await maj.etat());
   }
   if (p === 'suivi' && M === 'GET') return oui(suivi.resume());
-  if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0, x = 0, vd = 0, ill = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) { vd++; continue; } if (i.x) { x++; continue; } if (i.m === 2) ill++; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ corbeille: x, versions: vd, illisibles: ill, photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif && minis.vus.size > minis.file.length ? 1 : 0), paquet: { reste: paquet.actif ? paquet.reste : 0, ms: lecture.n > 9 ? Math.round(lecture.ms) : 0 }, dernier: R.dernier || {}, cle: R.cle, version: VERSION, visages: visages() }); }
+  if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0, x = 0, vd = 0, ill = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) { vd++; continue; } if (i.x) { x++; continue; } if (i.m === 2) ill++; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ corbeille: x, versions: vd, illisibles: ill, photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif && minis.vus.size > minis.file.length ? 1 : 0), paquet: { reste: paquet.actif ? paquet.reste : 0, ms: lecture.n > 9 ? Math.round(lecture.ms) : 0 }, dernier: R.dernier || {}, cle: R.cle, version: VERSION, visages: visages(), controle: (({ liste, ...x }) => x)(ctl.resume()) }); }
   if (p === 'cle' && M === 'POST') { R.cle = alea(24); sauverR(); return oui({ cle: R.cle }); }
   throw new Refus(404, 'inconnu');
 }
@@ -231,6 +236,7 @@ const serveur = http.createServer(async (req, res) => {
       if (m[2] === 'm' && i.mp) await minis.grande(i).catch((e) => console.error('Miniature impossible :', i.id, e.message)); 
       const debut = Date.now(); if (m[2] === 's') { lecture.t = debut; res.on('finish', () => { const d = Date.now() - debut; lecture.n = Math.min(lecture.n + 1, 100); lecture.ms += (d - lecture.ms) / lecture.n; }); }
       const v = m[2] === 's' && i.m === 1 ? await paquet.lire(i.id) : null; if (v) { res.writeHead(200, Object.assign({ 'Content-Type': 'image/jpeg', 'Content-Length': v.length, 'Cache-Control': 'private, max-age=31536000, immutable' }, SUR)); return res.end(req.method === 'HEAD' ? undefined : v); }
+      if (m[2] === 'm' && !entieres.has(i.id)) { entieres.add(i.id); if (i.m === 1 && !await finie(mag.miniature(i.id, 'm'))) { if (/\.jpe?g$/i.test(i.p)) { i.mp = 1; await minis.grande(i).catch(() => {}); } else { i.m = 0; minis.demander(i.id, true); throw new Refus(404, 'pas encore prête'); } } }
       const f = m[2] ? mag.miniature(i.id, m[2]) : mag.chemin(i); let st; try { st = await fsp.stat(f); } catch (e) { if (m[2] && i.m === 1 && e.code === 'ENOENT') { i.m = 0; delete i.mp; } if (m[2]) minis.demander(i.id, true); throw new Refus(404, 'pas encore prête'); }
       const h = { 'Cache-Control': 'private, max-age=31536000, immutable' }; if (!m[2]) { h['Content-Security-Policy'] = "sandbox; default-src 'none'"; if (u.searchParams.has('dl')) h['Content-Disposition'] = "attachment; filename*=UTF-8''" + encodeURIComponent(i.n); }
       return fichier(req, res, f, st, h);
@@ -246,5 +252,6 @@ const serveur = http.createServer(async (req, res) => {
 });
 serveur.requestTimeout = 0; serveur.headersTimeout = 60000; serveur.keepAliveTimeout = 65000;
 serveur.listen(PORT, '127.0.0.1', () => { console.log('SynchroPhotos ' + VERSION + ' : ' + mag.items.size + ' éléments, port ' + PORT); menage(); setTimeout(() => minis.manquantes(), 5000); });
-setTimeout(() => paquet.remplir(), 20e3); setInterval(() => paquet.remplir(), 10 * 60e3); setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setInterval(() => rep.tic(), 60e3); setInterval(() => dep.tic(), Math.min(15e3, dep.calme)); setTimeout(() => rep.tic(), 15e3); setInterval(() => maj.tic(), 10e3); setTimeout(() => imp.tic(), 10e3);
-process.on('SIGTERM', () => { suivi.sauver(); sauverR(); process.exit(0); });
+setTimeout(() => paquet.remplir(), 20e3); setInterval(() => paquet.remplir(), 10 * 60e3); setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setInterval(() => rep.tic(), 60e3); setInterval(() => dep.tic(), Math.min(15e3, dep.calme)); setTimeout(() => rep.tic(), 15e3); setInterval(() => maj.tic(), 10e3); setTimeout(() => imp.tic(), 10e3); setInterval(() => ctl.tic(), +process.env.SP_CONTROLE || 60e3);
+// mise à jour : on laisse finir les photos en cours d'envoi vers l'écran (8 secondes au plus)
+process.on('SIGTERM', () => { ctl.fin = true; suivi.sauver(); sauverR(); serveur.close(() => process.exit(0)); serveur.closeIdleConnections(); setTimeout(() => process.exit(0), 8000); });

@@ -271,6 +271,13 @@ test('paquet de vignettes : relu après redémarrage, abîmé il est ignoré, un
   const [q] = p.carte.get(id(8)); fs.writeSync(p.fd, Buffer.alloc(10), 0, 10, q); A.equal(await p.lire(id(8)), null, 'abîmée : on lit le fichier'); A.ok(await p.lire(id(9)));
   fs.truncateSync(p.f, 50000); p = new Paquet(mag); A.ok(p.carte.size < 4); await p.remplir(); await juste();
 });
+test('contrôle des fichiers : abîmé, incomplet ou absent signalé, rien modifié, repris après un arrêt', async () => {
+  const { Controle } = require('../serveur/controle'), d = path.join(SRC, 'ctl'), prive = path.join(d, '.synchro'); fs.mkdirSync(prive, { recursive: true }); fs.writeFileSync(path.join(prive, 'disque'), '');
+  const items = new Map(), pose = (n, b) => { fs.writeFileSync(path.join(d, n), b); const id = require('crypto').createHash('sha256').update(b).digest('hex').slice(0, 20); items.set(id, { id, n, p: n, s: b.length }); return id; }, j = fs.readFileSync(photo('ctl.jpg', 'red-blue')); pose('bon.jpg', j); pose('film.mov', Buffer.alloc(3 << 20, 7)); pose('court.jpg', j.subarray(0, j.length * 0.7 | 0));
+  const x = pose('abime.jpg', Buffer.concat([j, Buffer.from('a')])), y = pose('absent.jpg', Buffer.concat([j, Buffer.from('b')])); fs.writeFileSync(path.join(d, 'abime.jpg'), Buffer.concat([j, Buffer.from('z')])); fs.unlinkSync(path.join(d, 'absent.jpg'));
+  const mag = { items, prive, chemin: (i) => path.join(d, i.p), versions: { principale: (i) => i } }, avant = fs.readdirSync(d).join(), c = new Controle(mag, { occupe: () => false }); await c.tic(); const r = c.resume(); A.equal(r.total, 5); A.equal(r.faits, 5); A.deepEqual(Object.fromEntries(r.liste.map((l) => [l.n, l.r])), { 'court.jpg': 'court', 'abime.jpg': 'abime', 'absent.jpg': 'absent' }); A.equal(fs.readdirSync(d).join(), avant);
+  A.equal(new Controle(mag, { occupe: () => false }).resume().faits, 5); fs.unlinkSync(path.join(prive, 'disque')); fs.unlinkSync(path.join(prive, 'controle.txt')); const s = new Controle(mag, { occupe: () => false }); await s.tic(); A.ok(!s.resume().liste.some((l) => l.r === 'absent'), 'disque débranché : pas de faux verdict'); A.ok(x && y);
+});
 test('mettre à jour maintenant : demande posée au repos, jamais pendant une copie', async () => {
   const w = require('http').createServer((q, r) => r.end(JSON.stringify({ version: publiee }))).listen(18092, '127.0.0.1'), relance = async () => { await arreter(); await demarrer(); }, dem = path.join(MAJ, 'demande'), act = path.join(RAC, '.synchro', 'activite.json');
   try {
