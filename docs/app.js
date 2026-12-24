@@ -105,13 +105,14 @@ function choisir(l) { l.forEach((x) => (S.ids.has(x) ? S.ids.delete(x) : S.ids.a
 function finSel() { S.ids.clear(); S.vers = null; S.mode = false; barreSel(); }
 function barreSel() {
   const b = $('#selection'), n = S.ids.size, on = n || S.vers || S.mode; V.classList.toggle('choisir', !!on); b.hidden = !on; $('#barre').hidden = !!on || !R.barre; if (G) G.redessiner(); if (!on) return;
-  const prop = R.nom === 'refaire' && RA.p[R.arg], dansA = R.nom === 'album' && E.albums.get(R.arg), corb = R.nom === 'tri' && R.arg === 'corbeille', al = S.vers && E.albums.get(S.vers);
+  const prop = R.nom === 'refaire' && RA.p[R.arg], dansA = R.nom === 'album' && E.albums.get(R.arg), corb = R.nom === 'tri' && R.arg === 'corbeille', al = S.vers && (E.albums.get(S.vers) || RA.vers(S.vers));
   b.innerHTML = `<div class="h"><button class="rond" data-a="fin" aria-label="Annuler">${ic('croix')}</button><span>${n ? pl(n, 'sélectionnée') : 'Choisis les photos'}</span>${G && G.items.length && S.mode !== 'montage' ? `<button class="tous" data-a="tous">${G.items.every((i) => S.ids.has(i.id)) ? 'Tout décocher' : al ? 'Tout' : 'Tout sélectionner'}</button>` : ''}${al ? `<button class="bouton" style="width:auto;min-height:44px" data-a="versalbum" ${n ? '' : 'disabled'}>Ajouter</button>` : S.mode === 'montage' ? `<button class="bouton" style="width:auto;min-height:44px" data-a="montage" ${n > 1 ? '' : 'disabled'}>Créer</button>` : ''}</div>` + (al || S.mode === 'montage' ? '' : `<div class="b${dansA ? ' sept' : ''}">${(corb ? [['annuler', 'Restaurer', 'restaurer'], ['poubelle', 'Effacer', 'effacer']] : [['partage', 'Partager', 'partager'], ['plus', dansA ? 'Ajouter' : 'Ajouter à', 'ajouter'], ['creer', 'Créer', 'creer'], ['date', 'Date', 'date'], dansA || prop ? ['croix', 'Retirer', 'retirer'] : null, prop ? null : ['poubelle', 'Corbeille', 'corbeille'], ['etoile', 'Favori', 'favori']]).filter(Boolean).map(([i, t, a]) => `<button class="act" data-a="${a}" ${n ? '' : 'disabled'}>${ic(i)}${t}</button>`).join('')}</div>`);
 }
 $('#selection').addEventListener('click', async (e) => {
-  const a = e.target.closest('[data-a]')?.dataset.a, ids = [...S.ids]; if (!a) return; if (a === 'tous') { if (!G) return; if (G.items.every((i) => S.ids.has(i.id))) { S.ids.clear(); if (!S.vers) S.mode = true; } else G.items.forEach((i) => S.ids.add(i.id)); return barreSel(); } if (a === 'fin') { const v = S.vers; finSel(); if (v) aller('album-' + v); return; }
+  const a = e.target.closest('[data-a]')?.dataset.a, ids = [...S.ids]; if (!a) return; if (a === 'tous') { if (!G) return; if (G.items.every((i) => S.ids.has(i.id))) { S.ids.clear(); if (!S.vers) S.mode = true; } else G.items.forEach((i) => S.ids.add(i.id)); return barreSel(); } if (a === 'fin') { const v = S.vers, p = v && RA.vers(v); finSel(); if (v) aller(p ? 'refaire-' + RA.rang(p.nom) : 'album-' + v); return; }
   try {
-    if (a === 'versalbum') { const v = S.vers, r = await api('POST', 'albums/' + v, { ajouter: ids }); absorber({ items: [], albums: [r.album] }); garder(); finSel(); aller('album-' + v); }
+    if (a === 'versalbum' && RA.vers(S.vers)) { const { nom } = RA.vers(S.vers); RA.ajouter(nom, ids); finSel(); aller('refaire-' + RA.rang(nom)); }
+    else if (a === 'versalbum') { const v = S.vers, r = await api('POST', 'albums/' + v, { ajouter: ids }); absorber({ items: [], albums: [r.album] }); garder(); finSel(); aller('album-' + v); }
     else if (a === 'partager') partager(ids.map((x) => E.items.get(x))); else if (a === 'ajouter') feuilleAlbums(ids); else if (a === 'montage') montage.ouvrir(ids.map((x) => E.items.get(x)));
     else if (a === 'creer') feuille(`<h1>Créer</h1><div class="lignes">${ligne('collec', 'Album', '', '', 'data-k="a"')}${ligne('montage', 'Montage', 'De 2 à 6 photos', '', 'data-k="m"')}</div>`, (f) => { f.onclick = (e2) => { const k = e2.target.closest('[data-k]')?.dataset.k; if (!k) return; f.onclick = null; if (k === 'a') return nouvelAlbum(ids); fermerF(); montage.ouvrir(ids.map((x) => E.items.get(x))); }; });
     else if (a === 'retirer' && R.nom === 'refaire') { const o = RA.p[R.arg]; if (!o) return; RA.retirer(o, ids); finSel(); const y = V.scrollTop; VUES.refaire(String(R.arg)); V.scrollTop = y; dire(pl(ids.length, 'photo retirée', 'photos retirées') + ' de cet album. ' + (ids.length > 1 ? 'Elles restent' : 'Elle reste') + ' dans SynchroPhotos.', 'Annuler', () => { RA.retirer(o, ids, true); if (R.nom === 'refaire') VUES.refaire(String(R.arg)); }); }
@@ -156,7 +157,15 @@ function confirmer(t, m, b, f) { feuille(`<h1>${esc(t)}</h1><p>${esc(m)}</p><div
 function demander(t, l, v, b, f) { feuille(`<h1>${esc(t)}</h1><form><label class="champ">${esc(l)}<input name="v" value="${esc(v)}" maxlength="100" required autocomplete="off"></label><button class="bouton">${esc(b)}</button></form>`, (x) => { const i = $('input', x); i.focus(); i.select(); $('form', x).onsubmit = async (e) => { e.preventDefault(); const w = i.value.trim(); if (!w) return; fermerF(); try { await f(w); } catch (er) { dire(er.message); } }; }); }
 const ligne = (i, t, s, d = '', a = '') => `<${a ? 'button' : 'div'} class="ligne" ${a}>${typeof i === 'string' ? ic(i) : imgde(i)}<span><strong>${esc(t)}</strong>${s ? `<small>${esc(s)}</small>` : ''}</span>${d ? `<em>${esc(d)}</em>` : ''}</${a ? 'button' : 'div'}>`;
 function feuilleAlbums(ids) {
-  const l = [...E.albums.values()].sort((a, b) => b.r - a.r); feuille(`<h1>Ajouter à</h1><div class="lignes">${ligne('plus', 'Nouvel album', '', '', 'data-n="1"')}${l.map((a) => ligne(couv(a) || 'collec', a.nom, pl(albumItems(a).length, 'élément'), '', `data-al="${a.id}"`)).join('')}</div>`, (f) => { f.onclick = async (e) => { const n = e.target.closest('[data-n]'), a = e.target.closest('[data-al]'); if (!n && !a) return; f.onclick = null; if (n) return demander('Nouvel album', 'Nom', '', 'Créer', (nom) => mettre('albums', { nom, ajouter: ids })); fermerF(); try { await mettre('albums/' + a.dataset.al, { ajouter: ids }); } catch (x) { dire(x.message); } }; });
+  const l = [...E.albums.values()].sort((a, b) => b.r - a.r), t0 = (E.items.get(ids[0]) || {}).t, loin = (x) => (x.a ? Math.abs(Date.UTC(x.a, x.m ? x.m - 1 : 6, 15) - t0) : Infinity), aFaire = RA.reste().sort((x, y) => loin(x) - loin(y) || 0); // les plus proches de la photo d'abord
+  feuille(`<h1>Ajouter à</h1>${l.length + aFaire.length > 12 ? '<label class="champ" style="margin-bottom:12px">Chercher un album<input id="fa" type="search" autocomplete="off"></label>' : ''}<div class="lignes">${ligne('plus', 'Nouvel album', '', '', 'data-n="1"')}${l.map((a) => ligne(couv(a) || 'collec', a.nom, pl(albumItems(a).length, 'élément'), '', `data-al="${a.id}"`)).join('')}</div>${aFaire.length ? `<div data-pas><h2 style="margin:20px 0 10px;font-size:18px;font-weight:600">Pas encore créés</h2><div class="lignes">${aFaire.map((x) => ligne('collec', x.nom, 'De ta liste Google', '', `data-pr="${esc(x.nom)}"`)).join('')}</div></div>` : ''}`, (f) => {
+    const q = $('#fa', f); if (q) q.oninput = () => { const m = refaire.cle(q.value); $$('[data-al],[data-pr]', f).forEach((e) => { e.hidden = !!m && !refaire.cle($('strong', e).textContent).includes(m); }); };
+    f.onclick = async (e) => {
+      const n = e.target.closest('[data-n]'), a = e.target.closest('[data-al]'), p = e.target.closest('[data-pr]'); if (!n && !a && !p) return; f.onclick = null; if (n) return demander('Nouvel album', 'Nom', '', 'Créer', (nom) => mettre('albums', { nom, ajouter: ids })); fermerF();
+      if (p) { const nom = p.dataset.pr; RA.ajouter(nom, ids); finSel(); if (R.nom === 'refaire') VUES.refaire(String(R.arg)); return dire('Ajouté à « ' + nom + ' », pas encore créé.', 'Voir', () => { fermerL(); setTimeout(() => aller('refaire-' + RA.rang(nom)), 60); }); }
+      try { await mettre('albums/' + a.dataset.al, { ajouter: ids }); } catch (x) { dire(x.message); }
+    };
+  });
   async function mettre(p, o) { const r = await api('POST', p, o); absorber({ items: [], albums: [r.album] }); garder(); finSel(); rafraichir(); dire('Ajouté à « ' + r.album.nom + ' »', 'Voir', () => { fermerL(); setTimeout(() => aller('album-' + r.album.id), 60); }); }
 }
 
@@ -380,28 +389,41 @@ async function suivre() {
 const MJ = { e: null, lance: 0, ko: '' }, partir = (e, r) => { MJ.lance = Date.now(); MJ.neuve = e.neuve; MJ.vu = r ? r.t : 0; }; // « vu » : dernier résultat connu avant de partir
 // Refaire les albums : la liste, les propositions en cours, et les ajustements faits à la main.
 const RA = {
-  p: [], photos: [], ...(() => { try { return { choix: {}, sans: {}, ...JSON.parse(localStorage.getItem('albumsChoix')) }; } catch (e) { return { choix: {}, sans: {} }; } })(), texte: () => localStorage.getItem('albumsGoogle') || '',
+  p: [], photos: [], ...(() => { try { return { choix: {}, sans: {}, plus: {}, ...JSON.parse(localStorage.getItem('albumsChoix')) }; } catch (e) { return { choix: {}, sans: {}, plus: {} }; } })(), texte: () => localStorage.getItem('albumsGoogle') || '',
   chercher(l) {
     RA.photos = E.tri.filter((i) => i.t !== SD && i.dn !== 2 && !capture(i)).reverse().map((i) => ({ id: i.id, t: i.t, v: i.v, c: i.c ? pays(i.c) : '', la: i.la, lo: i.lo }));
     const rang = new Map(RA.photos.map((i, k) => [i.id, k])), noms = [...E.albums.values()].map((a) => a.nom), faits = new Set(noms.map(refaire.cle)), pris = new Set([...E.albums.values()].flatMap((a) => a.ids)), main = [];
     l.forEach((x) => { const g = RA.choix[x.nom]; if (!g || faits.has(refaire.cle(x.nom))) return; const a = rang.get(g[0]), b = rang.get(g[1]); if (a === undefined || !(b >= a)) return; main.push([x.nom, a, b + 1]); const s = new Set(RA.sans[x.nom]); for (let k = a; k <= b; k++) if (!s.has(RA.photos[k].id)) pris.add(RA.photos[k].id); }); // choisies à la main : elles ne vont pas ailleurs
+    for (const x of l) if (RA.plus[x.nom] && !faits.has(refaire.cle(x.nom))) { const s = new Set(RA.sans[x.nom]); RA.plus[x.nom].forEach((y) => { if (!s.has(y)) pris.add(y); }); }
     RA.p = refaire.proposer(RA.photos, l, noms, pris);
     main.forEach(([nom, a, b]) => { const o = RA.p.find((q) => q.x.nom === nom); if (o) { Object.assign(o, refaire.tailler(RA.photos, a, b)); o.etat = 'verifier'; } });
+    RA.p.forEach((o) => { if (o.etat !== 'la' && o.i === undefined && (RA.plus[o.x.nom] || []).length) o.etat = 'verifier'; });
   },
   // du jour d au jour f, choisis dans le calendrier (l'album peut finir dans la nuit : on garde la suite de la soirée)
   fixer(o, d, f) {
     const P = RA.photos, a = P.findIndex((i) => i.t >= d); let b = a; if (a >= 0) while (b < P.length && P[b].t < f + DJ) b++; if (a < 0 || b === a) throw new Error('Aucune photo de ces jours-là sur la Freebox.');
     while (b < P.length && P[b].t < f + DJ + 6 * 36e5 && P[b].t - P[b - 1].t < 2 * 36e5) b++; Object.assign(o, refaire.tailler(P, a, b)); if (o.etat !== 'sur') o.etat = 'verifier'; RA.choix[o.x.nom] = [P[a].id, P[b - 1].id]; RA.noter();
   },
-  ids: (o) => { const [d, f] = refaire.bornes(o); const s = new Set(RA.sans[o.x.nom]); return RA.photos.slice(d, f).map((i) => i.id).filter((x) => !s.has(x)); },
-  noter() { try { localStorage.setItem('albumsChoix', JSON.stringify({ choix: RA.choix, sans: RA.sans })); } catch (e) { /* mémoire de l'iPhone pleine : gardé tant que l'appli reste ouverte */ } },
+  // les photos de l'album proposé : ses jours, celles ajoutées à la main, moins celles retirées et celles ajoutées à la main dans un autre
+  toutes(o) { const [d, f] = o.i !== undefined ? refaire.bornes(o) : [0, 0], p = (RA.plus[o.x.nom] || []).filter((x) => E.items.has(x) && !E.items.get(x).x), l = RA.photos.slice(d, f).map((i) => i.id); if (!p.length) return l; const t = (x) => E.items.get(x).t; return [...new Set([...l, ...p])].filter((x) => E.items.has(x)).sort((a, b) => t(a) - t(b)); },
+  ids(o) { const nom = o.x.nom, s = new Set(RA.sans[nom]), a = new Set(RA.plus[nom]); for (const [n, l] of Object.entries(RA.plus)) if (n !== nom) { const r = new Set(RA.sans[n]); l.forEach((x) => { if (!a.has(x) && !r.has(x)) s.add(x); }); } return RA.toutes(o).filter((x) => !s.has(x)); },
+  vers: (v) => (/^prop:/.test(v) ? { nom: v.slice(5) } : null),
+  rang: (nom) => refaire.lire(RA.texte()).findIndex((x) => x.nom === nom),
+  reste() { const f = new Set([...E.albums.values()].map((a) => refaire.cle(a.nom))); return refaire.lire(RA.texte()).filter((x) => !f.has(refaire.cle(x.nom))); },
+  ajouter(nom, ids) {
+    if (!RA.p.length) RA.chercher(refaire.lire(RA.texte())); const o = RA.p.find((q) => q.x.nom === nom), s = new Set(ids); if (o && o.i !== undefined) RA.choix[nom] = [RA.photos[o.M[o.i][0]].id, RA.photos[o.M[o.j][1] - 1].id]; // les jours proposés restent
+    for (const q of RA.p) if (q !== o && q.etat !== 'la') { const l = RA.toutes(q).filter((x) => s.has(x)); if (l.length) RA.sans[q.x.nom] = [...new Set([...(RA.sans[q.x.nom] || []), ...l])]; } // elles quittent l'album où elles étaient proposées, pour de bon
+    for (const n of Object.keys(RA.plus)) RA.plus[n] = RA.plus[n].filter((x) => !s.has(x)); RA.plus[nom] = [...(RA.plus[nom] || []), ...s]; RA.sans[nom] = (RA.sans[nom] || []).filter((x) => !s.has(x)); RA.noter(); RA.p = [];
+  },
+  oublier(nom) { delete RA.choix[nom]; delete RA.sans[nom]; delete RA.plus[nom]; RA.noter(); },
+  noter() { try { localStorage.setItem('albumsChoix', JSON.stringify({ choix: RA.choix, sans: RA.sans, plus: RA.plus })); } catch (e) { /* mémoire de l'iPhone pleine : gardé tant que l'appli reste ouverte */ } },
   retirer(o, ids, annuler) { const s = new Set(RA.sans[o.x.nom]); ids.forEach((x) => (annuler ? s.delete(x) : s.add(x))); RA.sans[o.x.nom] = [...s]; RA.noter(); },
-  dates: (o) => { const [d, f] = refaire.bornes(o), a = RA.photos[d].t, b = RA.photos[f - 1].t; return jourDe(a) === jourDe(b) ? fCourt(a) : 'du ' + fCourt(a) + ' au ' + fCourt(b); },
+  dates: (o) => { const l = RA.ids(o); if (!l.length) return 'aucune date'; const t = l.map((x) => E.items.get(x).t).filter((x) => x !== SD), a = Math.min(...t), b = Math.max(...t); if (!t.length) return 'sans date'; return jourDe(a) === jourDe(b) ? fCourt(a) : 'du ' + fCourt(a) + ' au ' + fCourt(b); },
   renommer(o, n) { // dans la liste aussi : le nouveau nom reste, avec les photos déjà choisies
     localStorage.setItem('albumsGoogle', RA.texte().split('\n').map((l) => ((refaire.lire(l)[0] || {}).nom === o.x.nom ? l.replace(o.x.nom, () => n) : l)).join('\n'));
-    const s = RA.sans[o.x.nom]; delete RA.choix[o.x.nom]; delete RA.sans[o.x.nom]; o.x.nom = n; if (s) RA.sans[n] = s; if (o.i !== undefined) RA.choix[n] = [RA.photos[o.M[o.i][0]].id, RA.photos[o.M[o.j][1] - 1].id]; RA.noter();
+    const v = o.x.nom, s = RA.sans[v]; delete RA.choix[o.x.nom]; delete RA.sans[o.x.nom]; o.x.nom = n; if (s) RA.sans[n] = s; const p = RA.plus[v]; delete RA.plus[v]; if (p) RA.plus[n] = p; if (o.i !== undefined) RA.choix[n] = [RA.photos[o.M[o.i][0]].id, RA.photos[o.M[o.j][1] - 1].id]; RA.noter();
   },
-  async creer(o) { const r = await api('POST', 'albums', { nom: o.x.nom, ajouter: RA.ids(o) }); absorber({ items: [], albums: [r.album] }); return r.album; },
+  async creer(o) { const r = await api('POST', 'albums', { nom: o.x.nom, ajouter: RA.ids(o) }); absorber({ items: [], albums: [r.album] }); RA.oublier(o.x.nom); return r.album; },
 };
 function proposition(h, o) {
   const jour = (t) => new Date(t).toISOString().slice(0, 10), dater = () => {
@@ -411,17 +433,18 @@ function proposition(h, o) {
       q.onsubmit = (e) => { e.preventDefault(); const d = Date.parse(q.d.value), f = Date.parse(q.f.value); try { if (!(f >= d)) throw new Error('Le dernier jour est avant le premier.'); RA.fixer(o, d, f); fermerF(); VUES.refaire(String(R.arg)); } catch (y) { $('[role=alert]', s).textContent = y.message; } };
     });
   };
-  if (o.i === undefined) {
-    h.innerHTML = `<section class="etat"><strong>Photos à retrouver</strong><p style="margin-top:4px">${o.x.n ? 'Google en affiche ' + nb(o.x.n) + '. ' : ''}Si tu connais les jours, choisis-les : l'appli prendra toutes les photos de ces jours-là.</p></section><div class="bloc"><button class="bouton" data-jours>Choisir les dates</button></div>`; $('[data-jours]', h).onclick = dater; return;
+  const ids = RA.ids(o), remplir = () => { S.vers = 'prop:' + o.x.nom; const fin = ids.length ? E.items.get(ids[ids.length - 1]).t : o.x.a ? Date.UTC(o.x.a, o.x.m || 12, 1) : 0; aller('photos'); if (fin > 0) { const i = E.tri.find((q) => q.t <= fin); if (i) setTimeout(() => { if (R.nom === 'photos' && G) G.voir(i.id); }, 350); } };
+  if (o.i === undefined && !ids.length) {
+    h.innerHTML = `<section class="etat"><strong>Photos à retrouver</strong><p style="margin-top:4px">${o.x.n ? 'Google en affiche ' + nb(o.x.n) + '. ' : ''}Si tu connais les jours, choisis-les : l'appli prendra toutes les photos de ces jours-là.</p></section><div class="bloc"><button class="bouton" data-jours>Choisir les dates</button><button class="bouton clair" style="margin-top:10px" data-plus>Ajouter des photos</button></div>`; $('[data-jours]', h).onclick = dater; $('[data-plus]', h).onclick = remplir; return;
   }
-  const d = RA.photos[o.M[o.i][0]].t, f = RA.photos[o.M[o.j][1] - 1].t, ids = RA.ids(o), [dd, ff] = refaire.bornes(o), le = (t) => maj1(fJourAn(t)) + ' à ' + fHeure(t), b = (k, t, on) => `<button class="rond" data-b="${k}" aria-label="${t}" ${on ? '' : 'disabled style="opacity:.3"'}><span style="font-size:26px;line-height:1">${/plus/.test(k) ? '+' : '−'}</span></button>`;
-  ids.sans = ff - dd - ids.length;
+  const borne = o.i !== undefined, d = borne && RA.photos[o.M[o.i][0]].t, f = borne && RA.photos[o.M[o.j][1] - 1].t, retirees = new Set(RA.sans[o.x.nom]), le = (t) => maj1(fJourAn(t)) + ' à ' + fHeure(t), b = (k, t, on) => `<button class="rond" data-b="${k}" aria-label="${t}" ${on ? '' : 'disabled style="opacity:.3"'}><span style="font-size:26px;line-height:1">${/plus/.test(k) ? '+' : '−'}</span></button>`;
+  ids.sans = RA.toutes(o).filter((x) => retirees.has(x)).length;
   const nommer = () => demander('Nom de l\'album', 'Nom', o.x.nom, 'Enregistrer', async (n) => { n = n.replace(/\|/g, ' ').trim().slice(0, 100); if (!n || n === o.x.nom) return; if ([...E.albums.values()].some((a) => refaire.cle(a.nom) === refaire.cle(n))) throw new Error('Un album porte déjà ce nom.'); RA.renommer(o, n); VUES.refaire(String(R.arg)); });
   h.innerHTML = `<section class="etat"><strong>${pl(ids.length, 'photo proposée', 'photos proposées')}</strong>${o.x.n ? `<p style="margin-top:4px">Google en affiche ${nb(o.x.n)}${o.x.partage ? ', avec peut-être celles d\'autres personnes : l\'album est partagé' : ''}.</p>` : ''}</section>
-    <div class="lignes">${ligne('crayon', o.x.nom, 'Changer le nom', '', 'data-nom')}${ligne('date', 'Choisir les dates', 'Dans un calendrier', '', 'data-jours')}<div class="ligne"><span data-jours role="button"><strong>Début</strong><small>${esc(le(d))}</small></span>${b('d-moins', 'Commencer plus tard', o.i < o.j)}${b('d-plus', 'Commencer plus tôt', o.i > 0)}</div><div class="ligne"><span data-jours role="button"><strong>Fin</strong><small>${esc(le(f))}</small></span>${b('f-moins', 'Finir plus tôt', o.j > o.i)}${b('f-plus', 'Finir plus tard', o.j < o.M.length - 1)}</div></div>
-    <div class="bloc"><button class="bouton" id="rc">Créer cet album</button></div><div class="texte" style="padding-bottom:6px"><p>Touche + pour ajouter les photos d'avant ou d'après, − pour en enlever. Pour retirer une seule photo, appuie longtemps dessus, puis touche « Retirer ».</p></div>${ids.sans ? `<div class="lignes" style="padding:0 16px 12px">${ligne('croix', pl(ids.sans, 'photo retirée', 'photos retirées'), 'Toucher pour les remettre', '', 'data-remettre')}</div>` : ''}<div id="g"></div>`;
+    <div class="lignes">${ligne('crayon', o.x.nom, 'Changer le nom', '', 'data-nom')}${ligne('date', 'Choisir les dates', 'Dans un calendrier', '', 'data-jours')}${ligne('plus', 'Ajouter des photos', 'Prises un autre jour, ou oubliées', '', 'data-plus')}${borne ? `<div class="ligne"><span data-jours role="button"><strong>Début</strong><small>${esc(le(d))}</small></span>${b('d-moins', 'Commencer plus tard', o.i < o.j)}${b('d-plus', 'Commencer plus tôt', o.i > 0)}</div><div class="ligne"><span data-jours role="button"><strong>Fin</strong><small>${esc(le(f))}</small></span>${b('f-moins', 'Finir plus tôt', o.j > o.i)}${b('f-plus', 'Finir plus tard', o.j < o.M.length - 1)}</div>` : ''}</div>
+    <div class="bloc"><button class="bouton" id="rc">Créer cet album</button></div><div class="texte" style="padding-bottom:6px"><p>${borne ? 'À côté de Début et Fin, touche + ou − pour prendre plus ou moins de photos. ' : ''}Pour retirer une seule photo, appuie longtemps dessus, puis touche « Retirer ».</p></div>${ids.sans ? `<div class="lignes" style="padding:0 16px 12px">${ligne('croix', pl(ids.sans, 'photo retirée', 'photos retirées'), 'Toucher pour les remettre', '', 'data-remettre')}</div>` : ''}<div id="g"></div>`;
   $$('[data-b]', h).forEach((x) => { x.onclick = () => { const k = x.dataset.b; if (k === 'd-moins') o.i++; else if (k === 'd-plus') o.i--; else if (k === 'f-moins') o.j--; else o.j++; RA.choix[o.x.nom] = [RA.photos[o.M[o.i][0]].id, RA.photos[o.M[o.j][1] - 1].id]; RA.noter(); const y = V.scrollTop; proposition(h, o); V.scrollTop = y; }; });
-  $('[data-nom]', h).onclick = nommer; $$('[data-jours]', h).forEach((x) => { x.onclick = dater; }); if (ids.sans) $('[data-remettre]', h).onclick = () => { delete RA.sans[o.x.nom]; RA.noter(); proposition(h, o); }; $('#rc', h).disabled = !ids.length;
+  $('[data-nom]', h).onclick = nommer; $$('[data-jours]', h).forEach((x) => { x.onclick = dater; }); $('[data-plus]', h).onclick = remplir; if (ids.sans) $('[data-remettre]', h).onclick = () => { delete RA.sans[o.x.nom]; RA.noter(); proposition(h, o); }; $('#rc', h).disabled = !ids.length;
   $('#rc', h).onclick = async (e) => { e.target.disabled = true; try { const a = await RA.creer(o); garder(); RA.p = []; history.back(); dire('Album créé.', 'Voir', () => aller('album-' + a.id)); } catch (x) { e.target.disabled = false; dire(x.message); } };
   grille($('#g', h), ids.map((x) => E.items.get(x)).filter(Boolean), { jours: true });
 }
@@ -550,7 +573,7 @@ async function miniatures(f, k) { // l'iPhone sait lire ses HEIC et ses vidéos 
   } finally { URL.revokeObjectURL(u); if (k === 'v' && s) { s.removeAttribute('src'); s.load(); } }
 }
 // Une version plus récente de l'appli est en ligne : elle se recharge toute seule, sauf au milieu de quelque chose. Une seule fois par version, pour ne jamais tourner en rond.
-const APPLI = '0.1.36'; let appliVue = 0;
+const APPLI = '0.1.37'; let appliVue = 0;
 async function rafraichirAppli() {
   if (Date.now() - appliVue < 60000) return; appliVue = Date.now(); let v; try { v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch (e) { return; } // sans réseau : plus tard
   if (!v || v === APPLI || sessionStorage.getItem('appli') === v || Q.actif || Z.actif || L || montage.ouvert() || !$('#feuille').hidden || S.ids.size || S.vers || S.mode) return;
