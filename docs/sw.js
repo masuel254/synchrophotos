@@ -6,5 +6,5 @@ self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url), b = new URL(self.registration.scope).pathname;
   if (e.request.method !== 'GET' || u.origin !== location.origin || !u.pathname.startsWith(b)) return;
   const p = u.pathname.slice(b.length); if (p.includes('/')) return; // api, miniatures, originaux : jamais ici
-  e.respondWith(fetch(e.request).then((r) => { if (r.ok) { const k = r.clone(); caches.open(C).then((c) => c.put(p === '' ? './' : p, k)); } return r; }).catch(() => caches.match(p === '' ? './' : p).then((r) => r || caches.match('./'))));
+  e.respondWith(fetch(u.href, { cache: 'no-cache' }).then((r) => { if (r.ok) { const k = r.clone(); caches.open(C).then((c) => c.put(p === '' ? './' : p, k)); } return r; }).catch(() => caches.match(p === '' ? './' : p).then((r) => r || caches.match('./'))));
 });

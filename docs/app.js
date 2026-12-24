@@ -474,7 +474,14 @@ async function miniatures(f, k) { // l'iPhone sait lire ses HEIC et ses vidéos 
     const e = Math.min(1, 1600 / Math.max(w, h)), g = await jpg(Math.round(w * e), Math.round(h * e), 0, 0, Math.round(w * e), Math.round(h * e), 0.8), c = Math.max(400 / w, 400 / h), p = await jpg(400, 400, (400 - w * c) / 2, (400 - h * c) / 2, w * c, h * c, 0.72), n = new ArrayBuffer(4); new DataView(n).setUint32(0, p.size); return new Blob([n, p, g]);
   } finally { URL.revokeObjectURL(u); if (k === 'v' && s) { s.removeAttribute('src'); s.load(); } }
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; if (Q.actif || Z.actif) veille(); if (E.pret) sync().catch(() => {}); }); addEventListener('beforeunload', (e) => { if (Q.actif || Z.actif) e.preventDefault(); });
+// Une version plus récente de l'appli est en ligne : elle se recharge toute seule, sauf au milieu de quelque chose. Une seule fois par version, pour ne jamais tourner en rond.
+const APPLI = '0.1.29'; let appliVue = 0;
+async function rafraichirAppli() {
+  if (Date.now() - appliVue < 60000) return; appliVue = Date.now(); let v; try { v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch (e) { return; } // sans réseau : plus tard
+  if (!v || v === APPLI || sessionStorage.getItem('appli') === v || Q.actif || Z.actif || L || montage.ouvert() || !$('#feuille').hidden || S.ids.size || S.vers || S.mode) return;
+  sessionStorage.setItem('appli', v); location.reload();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; rafraichirAppli(); if (Q.actif || Z.actif) veille(); if (E.pret) sync().catch(() => {}); }); addEventListener('beforeunload', (e) => { if (Q.actif || Z.actif) e.preventDefault(); });
 
 // ---------- Entrée ----------
 let enEntree = false;
@@ -492,6 +499,6 @@ async function demarrer() {
   try { const g = await bd('readonly', (s) => s.get('liste')); if (g) { absorber(g); E.pret = true; } } catch (e) { /* premier lancement */ } let et; try { et = await api('GET', 'etat', undefined, { libre: true }); } catch (e) { if (E.pret) { route(); dire(e.message); } else V.innerHTML = vide('nuage', 'Freebox injoignable', e.message, '<p style="margin-top:20px"><button class="bouton" id="re">Réessayer</button></p>' + (LOIN ? '<p style="margin-top:10px"><button class="bouton clair" id="ra2">Changer l\'adresse</button></p>' : '')); if ($('#ra2')) $('#ra2').onclick = () => ecranAdresse(); if ($('#re')) $('#re').onclick = () => location.reload(); return; }
   if (!et.connecte) return entree(et); route(); try { await sync(); if (!E.pret) { E.pret = true; rafraichir(); } } catch (e) { if (e.statut !== 401) dire(e.message); }
 }
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+rafraichirAppli(); if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 setInterval(() => { if (document.visibilityState === 'visible' && E.pret && R.vu && !Q.actif) sync().catch(() => {}); }, 60000);
 demarrer();
