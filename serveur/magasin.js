@@ -91,7 +91,7 @@ class Magasin {
       return { item: pr, propre: i, nouveau: false };
     }
     const m = await meta.lire(tmp, nom), it = { id, n: nom, k, s, q: sup.q || 'appli' };
-    const da = sup.dater && sup.dater(m); let t = da ? da.t : m.t || sup.t || meta.dateNom(nom); if (da && da.dn) it.dn = 1; if (!t) { t = sup.tf || meta.murale(Date.now()); it.dn = 1; } // date incertaine
+    const da = sup.dater && sup.dater(m); let t = da ? da.t : m.t || sup.t || meta.dateNom(nom); if (da && da.dn) it.dn = 1; if (!t) { t = sup.tf || (sup.q === 'google' ? meta.SANS_DATE : meta.murale(Date.now())); it.dn = 1; } // date incertaine
     it.t = t; if (m.d) it.d = m.d; if (m.ap) it.ap = m.ap;
     const g = m.la !== undefined ? m : sup; if (g.la !== undefined) this.lieu(it, g.la, g.lo);
     if (sup.titre && Magasin.cle(sup.titre) !== Magasin.cle(nom)) it.tn = String(sup.titre).slice(0, 200);
