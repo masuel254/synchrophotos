@@ -4,7 +4,7 @@
 // L'appli ne peut pas voir ce qui reste chez Google : elle montre ce qui a été déposé, et c'est le propriétaire qui dit quand un mois est terminé.
 'use strict';
 const fs = require('fs'), fsp = require('fs/promises'), path = require('path'), crypto = require('crypto');
-const zip = require('./zip'), meta = require('./meta'), { horsAlbum } = require('./takeout'), { dater } = require('./reprise'), { IGNORE, nu } = require('./comparer'), { Magasin } = require('./magasin');
+const zip = require('./zip'), meta = require('./meta'), { horsAlbum, barre } = require('./takeout'), { dater } = require('./reprise'), { IGNORE, nu } = require('./comparer'), { Magasin } = require('./magasin');
 const dors = (n) => new Promise((r) => setTimeout(r, n)), GRAVES = ['ENOSPC', 'EIO', 'EROFS', 'ENOTCONN', 'ESTALE'], RANGES = 'Zip ranges';
 const PARTIEL = /\.(crdownload|part|partial|tmp|download|opdownload)$/i, APPAREIL = /^(img|dsc|dscn|dscf|pxl|vid|mvi|gopr|mov|p\d{7})[-_ ]?\d+/i;
 const nfc = (s) => String(s).normalize('NFC'), tige = (n) => n.slice(0, n.length - path.extname(n).length).toLowerCase(), mois = (t) => new Date(t).toISOString().slice(0, 7);
@@ -157,7 +157,7 @@ class Depot {
     if (autres.length) this.refus.set(o.p, { r: autres.length + (autres.length > 1 ? ' fichiers non repris' : ' fichier non repris') + ' dans ce .zip (' + [...new Set(autres.map((e) => path.extname(e.nom).toLowerCase() || 'sans type'))].slice(0, 5).join(', ') + '). Le .zip est gardé' });
   }
   classer(T, nom, i) {
-    let a = this.mag.albums.get(T.albums.get(nom)); if (!a || a.z) { const k = nu(nom); a = this.mag.albumNomme(nom) || [...this.mag.albums.values()].find((x) => !x.z && (x.nom === nom || (k && nu(x.nom) === k))); if (!a) { a = this.mag.album(nom); this.mag.ecrire([a]); } T.albums.set(nom, a.id); }
+    let a = this.mag.albums.get(T.albums.get(nom)); if (!a || a.z) { const k = nu(nom); a = this.mag.albumNomme(nom) || [...this.mag.albums.values()].find((x) => !x.z && (x.nom === nom || (k && nu(x.nom) === k))); if (!a) { a = this.mag.album(barre(nom)); this.mag.ecrire([a]); } T.albums.set(nom, a.id); }
     if (!a.ids.includes(i.id)) { a.ids.push(i.id); T.sales.add(a); }
   }
   solder(T) { // dans l'ordre : l'album, le repère, et seulement ensuite le fichier du dépôt

@@ -23,6 +23,7 @@ function clesMedia(dos, nom) { // de la plus précise à la plus large ; « live
 }
 const estAnnee = (d) => /^(photos (from|de|du|d'|en|aus|del|van|uit)\s*)?\d{4}$/i.test(d) || /^photos .*\b(19|20)\d\d$/i.test(d);
 const horsAlbum = (d) => estAnnee(d) || /^(archive|archives|sans titre|untitled|google photos|photos|takeout)(\(\d+\))?$/i.test(d);
+const barre = (n) => n.replace(/^((?:19|20)\d\d)_([01]\d)(?!\d)/, '$1/$2'); // « 2012/08 - Mer » : Google écrit « 2012_08 - Mer » pour le dossier et le .zip
 const jetee = (d) => /^(corbeille|trash|bin)$/i.test(d);
 
 class Takeout {
@@ -128,10 +129,10 @@ class Takeout {
     // un album repris de l'ancien dossier porte déjà ce nom : on le complète au lieu d'en montrer deux
     const m = titre && (!this.albumsDe.has(dos) || (a && a.auto)) && this.ancien ? this.ancien(titre) : null;
     if (m && m !== a) { if (a) { m.ids = [...new Set([...m.ids, ...a.ids])]; a.ids = []; a.z = 1; } this.mag.ecrire(a ? [m, a] : [m]); this.noter([{ k: 'a', d: dos, a: m.id }]); return m; }
-    if (!a && !this.albumsDe.has(dos)) { a = this.mag.album(titre || dos); a.auto = titre ? 0 : 1; this.mag.ecrire([a]); this.noter([{ k: 'a', d: dos, a: a.id }]); } else if (a && a.auto && titre) { a.nom = titre.slice(0, 100); a.auto = 0; this.mag.ecrire([a]); }
+    if (!a && !this.albumsDe.has(dos)) { a = this.mag.album(titre || barre(dos)); a.auto = titre ? 0 : 1; this.mag.ecrire([a]); this.noter([{ k: 'a', d: dos, a: a.id }]); } else if (a && a.auto && titre) { a.nom = titre.slice(0, 100); a.auto = 0; this.mag.ecrire([a]); }
     return a;
   }
   classer(dos, i) { if (!dos || horsAlbum(dos)) return; const a = this.album(dos, null); if (a && !a.z && !a.ids.includes(i.id)) { a.ids.push(i.id); (this.sales = this.sales || new Set()).add(a); } }
   vider() { if (this.sales && this.sales.size) { const s = [...this.sales]; this.sales.clear(); this.mag.ecrire(s); } }
 }
-module.exports = { Takeout, cleFiche, clesMedia, horsAlbum };
+module.exports = { barre, Takeout, cleFiche, clesMedia, horsAlbum };

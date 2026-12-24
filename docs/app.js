@@ -257,6 +257,27 @@ const VUES = {
       $('#im').innerHTML = (r.encours ? `<section class="etat"><strong>${nb(r.fait)} sur ${nb(r.total)}</strong><span>${esc(r.encours)}</span><div class="jauge"><i style="width:${r.total ? Math.round(r.fait / r.total * 100) : 0}%"></i></div></section>` : r.demande ? '<section class="etat"><strong>Prévu cette nuit</strong><p style="margin-top:4px">L\'import travaille entre minuit et 7 h, pour ne pas gêner les caméras.</p></section>' : '') + (r.message ? `<div class="texte"><p class="erreur">${esc(r.message)}</p></div>` : '') + `<div class="bloc">${reste.length ? (r.demande ? `<button class="bouton clair" data-i="pause">Mettre en pause</button>` : '<button class="bouton" data-i="nuit">Importer cette nuit</button><button class="bouton clair" data-i="la">Importer maintenant</button>') : ''}</div>` + (r.archives.length ? `<div class="lignes">${r.archives.map((a) => `<div class="ligne">${ic(a.finie ? 'ok' : 'archive')}<span><strong>${esc(a.nom)}</strong><small>${a.finie ? pl(a.photos, 'fichier importé', 'fichiers importés') + (a.erreurs ? ', ' + pl(a.erreurs, 'erreur') : '') : a.copie ? 'Copie en cours' : oct(a.taille)}</small></span></div>`).join('')}</div>` : '') + (fin.length ? `<div class="bloc" style="padding-top:0"><button class="bouton clair" data-i="suppr">Supprimer ${fin.length > 1 ? 'les archives importées' : 'l\'archive importée'} (${oct(fin.reduce((s, a) => s + a.taille, 0))})</button></div>` : '') + `<div class="texte"><h2>Depuis l'iPhone</h2><ol><li>Dans Safari, ouvre <strong>takeout.google.com</strong>. Garde seulement Google Photos, format .zip, taille 10 Go (4 Go si l'iPhone a peu de place).</li><li>Google envoie un lien par mail, valable environ 7 jours. Télécharge une archive, en wifi.</li><li>Ici, touche « Envoyer des archives de l'iPhone » et choisis-la dans Téléchargements. L'import part la nuit suivante.</li><li>Efface l'archive de l'app Fichiers, puis passe à la suivante.</li></ol><h2>Depuis un ordinateur</h2><ol><li>Même demande, avec une taille de 50 Go.</li><li>Copie les archives dans le dossier <strong>SynchroPhotos / Import Google</strong> du disque de la Freebox.</li></ol><p>${oct(r.libre)} libres sur la Freebox. Garde tes photos chez Google tant que tout n'est pas vérifié.</p></div>`;
       $$('[data-i]').forEach((b) => { b.onclick = async () => { const o = b.dataset.i; try { if (o === 'suppr') return confirmer('Supprimer les archives ?', 'Les photos importées restent dans SynchroPhotos. Seuls les fichiers .zip sont effacés.', 'Supprimer', async () => { for (const a of fin) await api('POST', 'import', { supprimer: a.nom }); f(); }); await api('POST', 'import', { lancer: o !== 'pause', maintenant: o === 'la' }); f(); } catch (e) { dire(e.message); } }; }); }; f(); const t = setInterval(() => { f(); sync().catch(() => {}); }, 4000); R.quitter = () => clearInterval(t);
   },
+  // Albums de Google refaits avec les photos déjà là (albums.js) : l'appli propose, on valide. La liste des noms reste sur l'iPhone.
+  refaire(n) {
+    const texte = RA.texte(), l = refaire.lire(texte); if (!RA.p.length || n === '') RA.chercher(l);
+    V.innerHTML = haut(n && RA.p[n] ? RA.p[n].x.nom : 'Refaire mes albums Google') + '<div id="ra"></div>'; const h = $('#ra');
+    if (!l.length || n === 'liste') {
+      h.innerHTML = `<div class="texte"><p>Colle ici la liste de tes albums : un album par ligne, avec le nombre d'éléments affiché par Google.</p></div><form style="padding:0 16px"><label class="champ">Liste des albums<textarea style="height:46vh;padding:12px 16px;font-size:15px" placeholder="2018/05 - Lisbonne | 120"></textarea></label><button class="bouton" style="margin-top:12px">Chercher les photos</button></form>`; $('textarea', h).value = texte;
+      $('form', h).onsubmit = (e) => { e.preventDefault(); const t = $('textarea', h).value; if (!refaire.lire(t).length) return dire('Colle d\'abord la liste.'); localStorage.setItem('albumsGoogle', t); RA.p = []; if (n) history.back(); else aller('refaire'); }; return;
+    }
+    if (n !== '' && RA.p[n] && RA.p[n].i !== undefined) return proposition(h, RA.p[n]);
+    const T = { sur: [], verifier: [], attente: [], main: [], la: [] }; RA.p.forEach((o, k) => T[o.etat].push([o, k]));
+    const li = ([o, k]) => { const i = RA.ids(o); return ligne(E.items.get(i[Math.floor(i.length / 2)]) || 'collec', o.x.nom, RA.dates(o) + ', ' + pl(i.length, 'photo') + (o.x.n ? ' sur ' + nb(o.x.n) + ' chez Google' : ''), '', `data-va="refaire-${k}"`); };
+    const simple = (icone) => ([o]) => ligne(icone, o.x.nom, o.x.n ? pl(o.x.n, 'élément') + ' chez Google' : ''), bloc = (t, p, x) => (x ? `<div class="titre"><h2>${t}</h2></div><div class="texte"><p>${p}</p></div><div class="lignes" style="padding-top:4px">${x}</div>` : '');
+    h.innerHTML = (T.sur.length ? `<section class="etat"><strong>${pl(T.sur.length, 'album retrouvé', 'albums retrouvés')}</strong><p style="margin-top:4px">La date, le nombre de photos et le lieu concordent. Touche un album pour le voir avant de le créer.</p></section><div class="bloc"><button class="bouton" id="rt">${T.sur.length > 1 ? 'Créer ces ' + nb(T.sur.length) + ' albums' : 'Créer cet album'}</button></div><div class="lignes">${T.sur.map(li).join('')}</div>` : '')
+      + bloc('À vérifier', 'Touche un album pour voir les photos proposées, les ajuster et le créer.', T.verifier.map(li).join(''))
+      + bloc('En attente de photos', 'Leurs photos ne sont pas encore toutes sur la Freebox.', T.attente.map(simple('horloge')).join(''))
+      + bloc('À faire à la main', 'Leur nom ne dit pas quelles photos y mettre. Dans Photos, sélectionne-les, puis touche « Ajouter à ».', T.main.map(simple('collec')).join(''))
+      + (T.la.length ? `<div class="lignes">${ligne('ok', pl(T.la.length, 'album déjà là', 'albums déjà là'), 'Ils ne changent pas')}</div>` : '') + '<div class="bloc" style="padding-bottom:24px"><button class="bouton clair" data-va="refaire-liste">Modifier la liste</button></div>';
+    if ($('#rt')) $('#rt').onclick = () => confirmer(T.sur.length > 1 ? 'Créer ' + nb(T.sur.length) + ' albums ?' : 'Créer cet album ?', 'Tes photos ne bougent pas. Tu pourras modifier ou supprimer chaque album ensuite.', 'Créer', async () => {
+      const b = $('#rt'); if (b) b.disabled = true; let f = 0; try { for (const [o] of T.sur) { await RA.creer(o); f++; if (b) b.textContent = nb(f) + ' sur ' + nb(T.sur.length); } dire(pl(f, 'album créé', 'albums créés') + '.', 'Voir', () => aller('collections')); } finally { garder(); RA.p = []; if (R.nom === 'refaire') aller('refaire'); }
+    });
+  },
   // Photos téléchargées à la main chez Google : ce qui est déposé, et le premier mois qui reste à faire.
   depot(annee) {
     const M = (k) => maj1(fMois(Date.UTC(+k.slice(0, 4), +k.slice(5) - 1, 15))), suiv = (k) => { const [a, m] = k.split('-').map(Number); return m === 12 ? a + 1 + '-01' : a + '-' + String(m + 1).padStart(2, '0'); }, jj = (t) => new Date(t).getUTCDate();
@@ -350,6 +371,27 @@ async function suivre() {
 }
 // Mise à jour du programme de la Freebox, à la demande.
 const MJ = { e: null, lance: 0, ko: '' }, partir = (e, r) => { MJ.lance = Date.now(); MJ.neuve = e.neuve; MJ.vu = r ? r.t : 0; }; // « vu » : dernier résultat connu avant de partir
+// Refaire les albums : la liste, les propositions en cours, et les ajustements faits à la main.
+const RA = {
+  p: [], photos: [], choix: {}, texte: () => localStorage.getItem('albumsGoogle') || '',
+  chercher(l) {
+    RA.photos = E.tri.filter((i) => i.t !== SD && !capture(i)).reverse().map((i) => ({ id: i.id, t: i.t, v: i.v, c: i.c ? pays(i.c) : '', la: i.la, lo: i.lo }));
+    RA.p = refaire.proposer(RA.photos, l, [...E.albums.values()].map((a) => a.nom));
+    RA.p.forEach((o) => { const g = o.i !== undefined && RA.choix[o.x.nom]; if (!g) return; const i = o.M.findIndex(([d]) => RA.photos[d].id === g[0]), j = o.M.findIndex(([, f]) => RA.photos[f - 1].id === g[1]); if (i >= 0 && j >= i) Object.assign(o, { i, j }); });
+  },
+  ids: (o) => { const [d, f] = refaire.bornes(o); return RA.photos.slice(d, f).map((i) => i.id); },
+  dates: (o) => { const [d, f] = refaire.bornes(o), a = RA.photos[d].t, b = RA.photos[f - 1].t; return jourDe(a) === jourDe(b) ? fCourt(a) : 'du ' + fCourt(a) + ' au ' + fCourt(b); },
+  async creer(o) { const r = await api('POST', 'albums', { nom: o.x.nom, ajouter: RA.ids(o) }); absorber({ items: [], albums: [r.album] }); return r.album; },
+};
+function proposition(h, o) {
+  const d = RA.photos[o.M[o.i][0]].t, f = RA.photos[o.M[o.j][1] - 1].t, ids = RA.ids(o), le = (t) => maj1(fJourAn(t)) + ' à ' + fHeure(t), b = (k, t, on) => `<button class="rond" data-b="${k}" aria-label="${t}" ${on ? '' : 'disabled style="opacity:.3"'}><span style="font-size:26px;line-height:1">${/plus/.test(k) ? '+' : '−'}</span></button>`;
+  h.innerHTML = `<section class="etat"><strong>${pl(ids.length, 'photo proposée', 'photos proposées')}</strong>${o.x.n ? `<p style="margin-top:4px">Google en affiche ${nb(o.x.n)}${o.x.partage ? ', avec peut-être celles d\'autres personnes : l\'album est partagé' : ''}.</p>` : ''}</section>
+    <div class="lignes"><div class="ligne"><span><strong>Début</strong><small>${esc(le(d))}</small></span>${b('d-moins', 'Commencer plus tard', o.i < o.j)}${b('d-plus', 'Commencer plus tôt', o.i > 0)}</div><div class="ligne"><span><strong>Fin</strong><small>${esc(le(f))}</small></span>${b('f-moins', 'Finir plus tôt', o.j > o.i)}${b('f-plus', 'Finir plus tard', o.j < o.M.length - 1)}</div></div>
+    <div class="bloc"><button class="bouton" id="rc">Créer cet album</button></div><div class="texte" style="padding-bottom:6px"><p>Touche + pour ajouter les photos d'avant ou d'après, − pour en enlever.</p></div><div id="g"></div>`;
+  $$('[data-b]', h).forEach((x) => { x.onclick = () => { const k = x.dataset.b; if (k === 'd-moins') o.i++; else if (k === 'd-plus') o.i--; else if (k === 'f-moins') o.j--; else o.j++; RA.choix[o.x.nom] = [RA.photos[o.M[o.i][0]].id, RA.photos[o.M[o.j][1] - 1].id]; const y = V.scrollTop; proposition(h, o); V.scrollTop = y; }; });
+  $('#rc', h).onclick = async (e) => { e.target.disabled = true; try { const a = await RA.creer(o); garder(); RA.p = []; history.back(); dire('Album créé.', 'Voir', () => aller('album-' + a.id)); } catch (x) { e.target.disabled = false; dire(x.message); } };
+  grille($('#g', h), ids.map((x) => E.items.get(x)).filter(Boolean), { jours: true });
+}
 // Essai de reconnaissance des personnes sur 100 photos : où il en est, puis ce qu'il a mesuré.
 function ligneVisages(e) {
   if (!e) return ''; const n = nb(e.faits || 0) + ' sur ' + nb(e.total || 100), suite = e.faits ? n + '. ' : '';
@@ -395,7 +437,7 @@ function ligneVignettes(r) {
 }
 async function reglages() {
   let r; try { r = await api('GET', 'reglages'); } catch (e) { return; } if (R.nom !== 'sauvegarde') return; const d = E.tri[0], s = r.dernier.raccourci;
-  $('#rg').innerHTML = `<div class="lignes">${ligne('horloge', 'Photo la plus récente', d ? quand(d.t, dateJour) : 'Aucune photo')}${ligne('lune', 'Envoi du soir', s ? 'Dernier : ' + new Date(s.t).toLocaleString('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit' }) : 'À régler dans l\'app Raccourcis', s ? pl(s.n, 'photo') : '', 'data-va="raccourci"')}${ligne('archive', 'Import de Google Photos', 'Reprendre photos, albums et lieux', '', 'data-va="import"')}${ligne('dossier', 'Déposer mes photos Google', 'Petit à petit, et savoir où reprendre', '', 'data-va="depot"')}${ligne('disque', 'Disque de la Freebox', oct(r.libre) + ' libres', oct(r.octets))}${ligne('image', pl(r.photos, 'photo') + ', ' + pl(r.videos, 'vidéo'), [r.live ? pl(r.live, 'séquence Live Photo gardée', 'séquences Live Photo gardées') : '', r.versions ? pl(r.versions, 'autre version gardée', 'autres versions gardées') : '', r.corbeille ? nb(r.corbeille) + ' à la corbeille' : '', r.illisibles ? nb(r.illisibles) + ' sans aperçu, original gardé' : ''].filter(Boolean).join(', '))}${ligneVignettes(r)}${ligneVisages(r.visages)}${ligneMaj()}${ligne('sortir', 'Se déconnecter', '', '', 'id="dx"')}</div>`; dessinMaj();
+  $('#rg').innerHTML = `<div class="lignes">${ligne('horloge', 'Photo la plus récente', d ? quand(d.t, dateJour) : 'Aucune photo')}${ligne('lune', 'Envoi du soir', s ? 'Dernier : ' + new Date(s.t).toLocaleString('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit' }) : 'À régler dans l\'app Raccourcis', s ? pl(s.n, 'photo') : '', 'data-va="raccourci"')}${ligne('collec', 'Refaire mes albums Google', 'Avec les photos déjà là', '', 'data-va="refaire"')}${ligne('dossier', 'Déposer mes photos Google', 'Petit à petit, et savoir où reprendre', '', 'data-va="depot"')}${ligne('disque', 'Disque de la Freebox', oct(r.libre) + ' libres', oct(r.octets))}${ligne('image', pl(r.photos, 'photo') + ', ' + pl(r.videos, 'vidéo'), [r.live ? pl(r.live, 'séquence Live Photo gardée', 'séquences Live Photo gardées') : '', r.versions ? pl(r.versions, 'autre version gardée', 'autres versions gardées') : '', r.corbeille ? nb(r.corbeille) + ' à la corbeille' : '', r.illisibles ? nb(r.illisibles) + ' sans aperçu, original gardé' : ''].filter(Boolean).join(', '))}${ligneVignettes(r)}${ligneVisages(r.visages)}${ligneMaj()}${ligne('sortir', 'Se déconnecter', '', '', 'id="dx"')}</div>`; dessinMaj();
   if ($('#vis')) $('#vis').onclick = () => bilanVisages(r.visages); $('#dx').onclick = () => confirmer('Se déconnecter ?', 'Tes photos restent sur la Freebox.', 'Se déconnecter', async () => { await api('POST', 'deconnexion', {}); E.items.clear(); E.albums.clear(); E.rev = 0; E.tri = []; if (LOIN) { A = { a: A.a }; garderA(); } await bd('readwrite', (x) => x.clear()).catch(() => {}); location.reload(); });
 }
 
@@ -475,7 +517,7 @@ async function miniatures(f, k) { // l'iPhone sait lire ses HEIC et ses vidéos 
   } finally { URL.revokeObjectURL(u); if (k === 'v' && s) { s.removeAttribute('src'); s.load(); } }
 }
 // Une version plus récente de l'appli est en ligne : elle se recharge toute seule, sauf au milieu de quelque chose. Une seule fois par version, pour ne jamais tourner en rond.
-const APPLI = '0.1.30'; let appliVue = 0;
+const APPLI = '0.1.31'; let appliVue = 0;
 async function rafraichirAppli() {
   if (Date.now() - appliVue < 60000) return; appliVue = Date.now(); let v; try { v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch (e) { return; } // sans réseau : plus tard
   if (!v || v === APPLI || sessionStorage.getItem('appli') === v || Q.actif || Z.actif || L || montage.ouvert() || !$('#feuille').hidden || S.ids.size || S.vers || S.mode) return;
