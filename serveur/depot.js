@@ -4,7 +4,7 @@
 // L'appli ne peut pas voir ce qui reste chez Google : elle montre ce qui a été déposé, et c'est le propriétaire qui dit quand un mois est terminé.
 'use strict';
 const fs = require('fs'), fsp = require('fs/promises'), path = require('path'), crypto = require('crypto');
-const zip = require('./zip'), meta = require('./meta'), { horsAlbum } = require('./takeout'), { dater } = require('./reprise'), { IGNORE, nu } = require('./comparer');
+const zip = require('./zip'), meta = require('./meta'), { horsAlbum } = require('./takeout'), { dater } = require('./reprise'), { IGNORE, nu } = require('./comparer'), { Magasin } = require('./magasin');
 const dors = (n) => new Promise((r) => setTimeout(r, n)), GRAVES = ['ENOSPC', 'EIO', 'EROFS', 'ENOTCONN', 'ESTALE'], RANGES = 'Zip ranges';
 const PARTIEL = /\.(crdownload|part|partial|tmp|download|opdownload)$/i, APPAREIL = /^(img|dsc|dscn|dscf|pxl|vid|mvi|gopr|mov|p\d{7})[-_ ]?\d+/i;
 const nfc = (s) => String(s).normalize('NFC'), tige = (n) => n.slice(0, n.length - path.extname(n).length).toLowerCase(), mois = (t) => new Date(t).toISOString().slice(0, 7);
@@ -26,6 +26,8 @@ async function creux(f, n) { const T = 1 << 18; if (n < 4 * T) return false; con
 
 // la date où s'arrête un dépôt, sans se laisser tromper par quelques photos égarées bien plus tard (appareil mal réglé)
 function derniere(l) { const t = l.slice().sort((a, b) => b - a); let k = 0; for (let n = 1; n < t.length && n <= t.length * 0.03; n++) if (t[n - 1] - t[n] > 60 * 864e5) k = n; return t[k] || 0; }
+// Vidéo du même nom qu'une photo : cachée derrière elle seulement si c'est sûrement une Live Photo (elles existent depuis septembre 2015 et durent 3 secondes). Au moindre doute, elle s'affiche.
+const live = (i) => !i.dn && i.t >= Date.UTC(2015, 8, 1) && i.d > 0 && i.d <= 4;
 const cleZip = (n, s) => nfc(n) + '|' + s.size + '|' + Math.round(s.mtimeMs / 1000);
 class Depot {
   constructor(mag, minis, { reserve, occupe, ecran, imports, calme = 45e3 }) {
@@ -35,6 +37,11 @@ class Depot {
     this.etat = { debut: '', finis: {} }; try { Object.assign(this.etat, JSON.parse(fs.readFileSync(this.etatF, 'utf8'))); } catch (e) { /* jamais servi */ }
     let t = ''; try { t = fs.readFileSync(this.journal, 'utf8'); } catch (e) { /* jamais servi */ } t.split('\n').forEach((l) => { try { this.appliquer(JSON.parse(l)); } catch (e) { /* ligne coupée par une panne */ } });
     if (t && !t.endsWith('\n')) fs.appendFileSync(this.journal, '\n');
+    this.reparer();
+  }
+  reparer() { // vidéos cachées à tort par les versions 0.1.24 et 0.1.25
+    const l = [...this.mag.items.values()].filter((i) => i.q === 'depot' && i.lv && !i.z && !live(i));
+    for (const i of l) { delete i.lv; if (i.dn) { const v = (this.mag.noms.get(Magasin.cle(i.n)) || []).map((x) => this.mag.items.get(x)).find((x) => x && x.k === 'p' && !x.z && !x.dn); if (v) i.t = v.t + 1000; } } this.mag.ecrire(l);
   }
   appliquer(o) { if (o.i) { this.poses.delete(o.i); this.poses.set(o.i, o.j); } else if (o.lot) { this.lots.push(o.lot); if (this.lots.length > 60) this.lots.shift(); } else if (o.zip) this.zipsFaits.set(o.zip, o); }
   noter(l) { if (!l.length) return; l.forEach((o) => this.appliquer(o)); fs.appendFileSync(this.journal, l.map((o) => JSON.stringify(o)).join('\n') + '\n'); }
@@ -108,20 +115,22 @@ class Depot {
     try {
       const out = await fsp.open(tmp, 'w'); try { for await (const b of await x.flux()) { h.update(b); await out.write(b); n += b.length; } await out.sync(); } finally { await out.close(); }
       if (n !== x.taille || (x.source && await creux(tmp, n))) throw Object.assign(new Error('copie incomplète, à reposer'), { clair: 1 });
-      r = await this.mag.ranger(tmp, x.nom, { h: h.digest('hex'), q: 'depot', restaurer: true, lv: x.lv, dater: (m) => (m.t || meta.dateNom(x.nom) ? { t: m.t || meta.dateNom(x.nom) } : dater(m, x.nom, x.dossiers, x.date, T.lot.length)) });
+      r = await this.mag.ranger(tmp, x.nom, { h: h.digest('hex'), q: 'depot', restaurer: true, lv: x.lv, dater: (m) => (m.t || meta.dateNom(x.nom) ? { t: m.t || meta.dateNom(x.nom) } : this.sansDate(m, x, T)) });
     } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
     const i = r.item, p = r.propre; let s = -1; try { s = fs.statSync(this.mag.chemin(p)).size; } catch (e) { /* vérifié juste après */ } if (s !== p.s) throw Object.assign(new Error('déjà connue, mais son fichier manque sur le disque'), { clair: 1 });
-    if (p.lv && p.d > 4) { delete p.lv; this.mag.ecrire([p]); } // même nom qu'une photo, mais trop longue pour une Live Photo : c'est une vraie vidéo
+    if (p.lv && p.q === 'depot' && !live(p)) { delete p.lv; this.mag.ecrire([p]); }
+    if (!i.dn) T.proche = i.t;
     if (!i.m) this.minis.demander(i.id); if (x.album && !p.lv) this.classer(T, x.album, i);
-    const b = T.bilans.get(x.album) || { n: 0, neuf: 0, sd: 0, ts: [], de: Infinity, au: 0 }; if (!p.lv) { b.n++; if (r.nouveau) b.neuf++; if (!i.dn) { b.de = Math.min(b.de, i.t); b.au = Math.max(b.au, i.t); b.ts.push(i.t); } else b.sd++; T.bilans.set(x.album, b); }
+    const b = T.bilans.get(x.album) || { n: 0, neuf: 0, sd: 0, lv: 0, ts: [], de: Infinity, au: 0 }; if (!p.lv) { b.n++; if (r.nouveau) b.neuf++; if (!i.dn) { b.de = Math.min(b.de, i.t); b.au = Math.max(b.au, i.t); b.ts.push(i.t); } else b.sd++; } else b.lv++; T.bilans.set(x.album, b);
     T.lot.push({ i: p.id, source: x.source });
   }
+  sansDate(m, x, T) { const d = dater(m, x.nom, x.dossiers, x.date, T.lot.length); return x.source || d.dossier || !T.proche ? d : { t: T.proche + 1000, dn: 1 }; } // dans un .zip : juste après la photo précédente, plutôt qu'à la date du jour
   async archive(o, f, nom, P, T) {
     let tout; try { tout = await zip.sommaire(f); } catch (e) { if (GRAVES.includes(e.code)) throw e; throw Object.assign(new Error('.zip incomplet ou illisible, à télécharger de nouveau'), { clair: 1 }); }
     tout.forEach((e) => { e.nom = nfc(e.nom); });
     if (tout.some((e) => /^takeout\//i.test(e.nom))) { const c = path.join(this.imports, nom); if (fs.existsSync(c)) throw Object.assign(new Error('export Google déjà présent dans « Import Google »'), { clair: 1 }); fs.renameSync(f, c); this.message = nom + ' est un export complet de Google : il est passé dans « Import Google ». Lance l\'import depuis sa page.'; return; }
     const med = tout.filter((e) => { const b = path.posix.basename(e.nom); return meta.type(b) && !b.startsWith('._') && e.us; }); if (!med.length) throw Object.assign(new Error('.zip sans photo ni vidéo'), { clair: 1 });
-    const tiges = new Set(med.filter((e) => meta.type(e.nom) === 'p').map((e) => tige(e.nom))), noms = new Set(med.map((e) => tige(path.posix.basename(e.nom)))), az = albumZip(nom, noms); let rates = 0; this.solder(T); this.bilan(T); const n = nom.replace(/\.zip$/i, ''), autres = tout.filter((e) => e.us && !med.includes(e) && !/\.(json|txt|html?)$/i.test(e.nom) && !IGNORE.test(path.posix.basename(e.nom))); Object.assign(this.encours, { zip: nom, zf: 0, zt: med.length });
+    const tiges = new Set(med.filter((e) => meta.type(e.nom) === 'p').map((e) => tige(e.nom))), noms = new Set(med.map((e) => tige(path.posix.basename(e.nom)))), az = albumZip(nom, noms); let rates = 0; this.solder(T); this.bilan(T); T.proche = 0; const n = nom.replace(/\.zip$/i, ''), autres = tout.filter((e) => e.us && !med.includes(e) && !/\.(json|txt|html?)$/i.test(e.nom) && !IGNORE.test(path.posix.basename(e.nom))); Object.assign(this.encours, { zip: nom, zf: 0, zt: med.length });
     for (const e of med) {
       await this.souffler(); const t0 = Date.now(), D = e.nom.split('/'), b = D.pop(), a = (P.length && nomAlbum(P[0])) || (D.length && nomAlbum(D[D.length - 1])) || az;
       try { await this.un(T, { nom: b, taille: e.us, flux: () => zip.ouvrir(f, e), dossiers: [...P, nom.replace(/\.zip$/i, ''), ...D], date: Date.now(), album: a, lv: meta.type(b) === 'v' && tiges.has(tige(e.nom)) }); } catch (x) { if (GRAVES.includes(x.code)) throw x; rates++; console.error('Dépôt : un fichier du .zip non rangé,', x.message); }
