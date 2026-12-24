@@ -52,13 +52,19 @@
     }
     return out.map((o) => { delete o.poids; delete o.perime; delete o.p; return o; });
   }
+  // les photos de a (comprise) à b (non comprise), choisies à la main, et les moments autour pour ajuster ensuite
+  function tailler(photos, a, b) {
+    const M = []; let d = a, f = b; while (d > 0 && photos[a].t - photos[d - 1].t < 31 * J) d--; while (f < photos.length && photos[f].t - photos[b - 1].t < 31 * J) f++;
+    for (let k = d, s = d; k < f; k++) if (k + 1 === f || k + 1 === a || k + 1 === b || photos[k + 1].t - photos[k].t > TROU) { M.push([s, k + 1]); s = k + 1; }
+    return { M, i: M.findIndex((m) => m[0] === a), j: M.findIndex((m) => m[1] === b) };
+  }
   const bornes = (o) => [o.M[o.i][0], o.M[o.j][1]];
   function maison(photos) { // là où il y a le plus de photos
     const n = new Map(); for (const i of photos) if (i.v && i.la !== undefined) { const e = n.get(i.v) || { n: 0, la: i.la, lo: i.lo }; e.n++; n.set(i.v, e); } let m = null; for (const e of n.values()) if (!m || e.n > m.n) m = e; return m;
   }
   function peser(o, photos, chez) { // sommes cumulées par moment : nombre, situées, au bon endroit, loin de la maison, dans le mois
-    const x = o.x, T = mots(x.nom), d0 = Date.UTC(x.a, x.m - 1, 1), d1 = Date.UTC(x.a, x.m, 1), W = [[0, 0, 0, 0, 0]]; o.fete = fete(x);
-    const bon = (i) => { const l = ' ' + norme(i.v) + ' ' + norme(i.c) + ' '; return T.some((w) => l.includes(' ' + w)); }, loin = (i) => !!chez && Math.hypot(i.la - chez.la, (i.lo - chez.lo) * Math.cos(chez.la * Math.PI / 180)) * 111 > 40;
+    const x = o.x, T = mots(x.nom), d0 = Date.UTC(x.a, x.m - 1, 1), d1 = Date.UTC(x.a, x.m, 1), W = [[0, 0, 0, 0, 0]]; o.fete = fete(x); o.court = /\b(anniversaire|anniv|evg|evjf|mariage|bapteme|communion|repas|restaurant|concert|pacs)\b/.test(norme(x.nom)); o.fin = /\b(evg|evjf|mariage|communion|bapteme)\b/.test(norme(x.nom));
+    const bon = (i) => { const l = ' ' + norme(i.v) + ' ' + norme(i.c) + ' '; return T.some((w) => l.includes(' ' + w + (w.length < 5 ? ' ' : ''))); }, loin = (i) => !!chez && Math.hypot(i.la - chez.la, (i.lo - chez.lo) * Math.cos(chez.la * Math.PI / 180)) * 111 > 40;
     for (const [d, f] of o.M) { const w = W[W.length - 1].slice(); for (let k = d; k < f; k++) { const i = photos[k]; w[0]++; if (i.la !== undefined) { w[1]++; if (bon(i)) w[2]++; if (loin(i)) w[3]++; } if (i.t >= d0 && i.t < d1) w[4]++; } W.push(w); }
     o.poids = W; o.lieu = W[W.length - 1][2] >= 3;
   }
@@ -72,6 +78,8 @@
       const vrai = sit ? s(2) / sit : 0, tout = tot[2] ? s(2) / tot[2] : 0; let preuve = false;
       if (o.lieu) { c += 3 * (1 - vrai) + 1.5 * (1 - tout); preuve = vrai >= 0.8 && tout >= 0.9 && sit >= n * 0.3; } else if (sit) c += 2 * Math.min(s(3), sit - s(3)) / sit;
       if (F) { let ok = false; for (let k = M[i][0]; k < M[j][1] && !ok; k++) ok = photos[k].t >= F[0] && photos[k].t < F[1]; if (!ok) c += 3; preuve = preuve || (ok && bord >= 8 * H && fin(j) - debut(i) < 4 * J); }
+      if (o.court && fin(j) - debut(i) > 3 * J) c += 1.5; // un événement ne dure pas des semaines
+      if (o.fin) { let we = 0; for (let k = M[i][0]; k < M[j][1]; k++) if ([0, 5, 6].includes(new Date(photos[k].t).getUTCDay())) we++; c += 0.8 * (1 - we / n); }
       if (!o.lieu && !F) preuve = bord >= 36 * H && n >= 8;
       L.push({ i, j, n, cout: c, preuve: preuve && mois >= 0.5, juste: !!x.n && Math.abs(n - x.n) <= Math.max(2, x.n * 0.05), libre: P[j + 1] === P[i] });
     }
@@ -79,5 +87,5 @@
     const autre = L.find((q) => { const c = Math.max(0, W[Math.min(p.j, q.j) + 1][0] - W[Math.max(p.i, q.i)][0]); return q !== p && c / (p.n + q.n - c) < 0.5; });
     return { ...p, sur: p.preuve && p.juste && p.libre && p.cout < 1 && (!autre || autre.cout - p.cout > 0.6) ? 1 : 0 };
   }
-  dehors.refaire = { lire, proposer, bornes, cle };
+  dehors.refaire = { lire, proposer, tailler, bornes, cle };
 })(typeof module === 'object' && module.exports ? module.exports : window);
