@@ -4,7 +4,7 @@
 // L'appli ne peut pas voir ce qui reste chez Google : elle montre ce qui a été déposé, et c'est le propriétaire qui dit quand un mois est terminé.
 'use strict';
 const fs = require('fs'), fsp = require('fs/promises'), path = require('path'), crypto = require('crypto');
-const zip = require('./zip'), meta = require('./meta'), { horsAlbum, barre } = require('./takeout'), { dater } = require('./reprise'), { IGNORE, nu } = require('./comparer'), { Magasin } = require('./magasin');
+const zip = require('./zip'), meta = require('./meta'), { horsAlbum, barre } = require('./takeout'), { dater } = require('./reprise'), dates = require('./dates'), { IGNORE, nu } = require('./comparer'), { Magasin } = require('./magasin');
 const dors = (n) => new Promise((r) => setTimeout(r, n)), GRAVES = ['ENOSPC', 'EIO', 'EROFS', 'ENOTCONN', 'ESTALE'], RANGES = 'Zip ranges';
 const PARTIEL = /\.(crdownload|part|partial|tmp|download|opdownload)$/i, APPAREIL = /^(img|dsc|dscn|dscf|pxl|vid|mvi|gopr|mov|p\d{7})[-_ ]?\d+/i;
 const nfc = (s) => String(s).normalize('NFC'), tige = (n) => n.slice(0, n.length - path.extname(n).length).toLowerCase(), mois = (t) => new Date(t).toISOString().slice(0, 7);
@@ -53,6 +53,13 @@ class Depot {
     try { const j = await this.mag.versions.jumelle(i); if (!j || !i.dn || i.z) return; i.t = j.t; if (!j.dn) delete i.dn; this.mag.ecrire([i]); } catch (e) { console.error('Dépôt : date non retrouvée,', e.message); }
   }
   async rattraper() { for (const i of [...this.mag.items.values()]) if (i.q === 'depot' && i.dn && !i.z && i.t === meta.SANS_DATE) { await this.souffler(); await this.retrouver(i); } this.etat.sansDate = 'fait'; this.sauver(); }
+  // photos sans date : estimée d'après leurs voisines, .zip par .zip, dans l'ordre où elles ont été rangées (dates.js)
+  async estimer() {
+    const suites = [[]]; let t = ''; try { t = fs.readFileSync(this.journal, 'utf8'); } catch (e) { /* jamais servi */ }
+    for (const l of t.split('\n')) { let o; try { o = JSON.parse(l); } catch (e) { continue; } if (o.i) suites[suites.length - 1].push(o.i); else if (suites[suites.length - 1].length) suites.push([]); }
+    const uniques = suites.map((s) => { const vus = new Set(); return s.reverse().filter((x) => !vus.has(x) && vus.add(x)).reverse(); }); // .zip repris après une coupure : le dernier passage est complet
+    const r = await dates.poser(this.mag, uniques, () => this.souffler()); this.etat.dates = 1; this.sauver(); if (r.retrouvees + r.estimees + r.periode) console.log('Dates : ' + JSON.stringify(r));
+  }
   appliquer(o) { if (o.i) { this.poses.delete(o.i); this.poses.set(o.i, o.j); } else if (o.lot) { this.lots.push(o.lot); if (this.lots.length > 60) this.lots.shift(); } else if (o.zip) this.zipsFaits.set(o.zip, o); }
   noter(l) { if (!l.length) return; l.forEach((o) => this.appliquer(o)); fs.appendFileSync(this.journal, l.map((o) => JSON.stringify(o)).join('\n') + '\n'); }
   sauver() { const n = this.etatF + '.neuf'; fs.writeFileSync(n, JSON.stringify(this.etat)); fs.renameSync(n, this.etatF); }
@@ -63,7 +70,7 @@ class Depot {
   }
   resume() {
     const m = {}, der = []; let sansDate = 0;
-    for (const id of this.poses.keys()) { const p = this.mag.items.get(id), i = p && this.mag.versions.principale(p); if (!i || i.z || i.x || i.lv) continue; der.push(i.id); if (i.dn) { sansDate++; continue; } const k = mois(i.t), e = m[k] = m[k] || [0, i.t, i.t]; e[0]++; if (i.t < e[1]) e[1] = i.t; if (i.t > e[2]) e[2] = i.t; }
+    for (const id of this.poses.keys()) { const p = this.mag.items.get(id), i = p && this.mag.versions.principale(p); if (!i || i.z || i.x || i.lv) continue; der.push(i.id); if (i.dn) { if (i.t === meta.SANS_DATE) sansDate++; continue; } const k = mois(i.t), e = m[k] = m[k] || [0, i.t, i.t]; e[0]++; if (i.t < e[1]) e[1] = i.t; if (i.t > e[2]) e[2] = i.t; }
     let zn = 0, zs = 0; for (const z of this.zips()) if (z.sur) { zn++; zs += z.s; }
     return { dossier: 'SynchroPhotos/Depot Google', actif: this.actif, pause: this.pause, encours: this.encours, copie: this.copie, message: this.message, refus: [...this.refus].slice(0, 200).map(([p, r]) => ({ p, r: r.r })), zips: { n: zn, s: zs }, lots: this.lots.slice(-12).reverse(), arret: this.arret(), mois: m, sansDate, derniers: [...new Set(der.reverse())].slice(0, 10), debut: this.debut(), finis: Object.keys(this.etat.finis).sort(), libre: this.mag.libre() };
   }
@@ -104,7 +111,7 @@ class Depot {
   }
   async souffler() { while (this.occupe()) { this.pause = true; await dors(3000); } this.pause = false; while (this.ecran()) await dors(300); }
   async passer() {
-    fs.mkdirSync(this.dossier, { recursive: true }); if (this.etat.sansDate !== 'fait') await this.rattraper(); const l = await this.lister(); this.vider(); if (!l.length) return; this.actif = 'rangement'; this.message = ''; this.encours = { fait: 0, total: l.length, zip: '' };
+    fs.mkdirSync(this.dossier, { recursive: true }); if (this.etat.sansDate !== 'fait') await this.rattraper(); if (this.etat.dates !== 1) await this.estimer(); const l = await this.lister(); this.vider(); if (!l.length) return; this.actif = 'rangement'; this.message = ''; this.encours = { fait: 0, total: l.length, zip: '' };
     const T = { lot: [], albums: new Map(), sales: new Set(), bilans: new Map() }, tiges = new Set(l.filter((o) => !o.z && meta.type(o.p) === 'p').map((o) => tige(o.p)));
     try {
       for (const o of l) {
@@ -116,7 +123,7 @@ class Depot {
         this.encours.fait++; if (T.lot.length >= 20) this.solder(T); await dors(Math.min(2000, 10 + (Date.now() - t0) * 0.3)); // laisser le disque aux caméras
       }
     } finally { this.solder(T); this.bilan(T); }
-    this.vider();
+    this.vider(); await this.estimer();
   }
   bilan(T, z) { const j = Date.now(); this.noter([...T.bilans].map(([a, b]) => ({ lot: Object.assign({ j, a, z }, b, { ts: undefined, ar: derniere(b.ts) }) }))); T.bilans = new Map(); }
   async un(T, x) {

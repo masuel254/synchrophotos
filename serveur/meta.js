@@ -37,7 +37,7 @@ function tiff(b, o) {
     return out;
   }
   const a = ifd(u32(o + 4)), e = a[0x8769] ? ifd(a[0x8769]) : {}, g = a[0x8825] ? ifd(a[0x8825]) : {}, r = {};
-  r.t = dateExif(e[0x9003]) || dateExif(e[0x9004]) || dateExif(a[0x0132]);
+  r.t = dateExif(e[0x9003]) || dateExif(e[0x9004]) || dateExif(a[0x0132]) || dateExif(g[0x1d] ? g[0x1d] + ' 12:00:00' : '');
   const deg = (v) => (Array.isArray(v) && v.length ? v[0] + (v[1] || 0) / 60 + (v[2] || 0) / 3600 : null);
   let la = deg(g[2]), lo = deg(g[4]);
   if (la !== null && lo !== null && (la || lo) && la <= 90 && lo <= 180) {
@@ -68,7 +68,14 @@ function image(f) {
       const q = c.indexOf(s, 0, 'latin1'); if (q >= 0) { try { const r = tiff(c, q); if (r.t || r.la !== undefined) return r; } catch (e) { /* bloc abîmé */ } }
     }
   }
-  return {};
+  return cachee(b);
+}
+// Sans bloc EXIF daté, la date est parfois écrite ailleurs : XMP (captures d'écran de l'iPhone, photos retouchées), bloc EXIF des PNG, IPTC.
+function cachee(b) {
+  const s = b.toString('latin1'), x = ['exif:DateTimeOriginal', 'photoshop:DateCreated', 'xmp:CreateDate'];
+  for (const n of x) { const m = new RegExp(n + '(?:\\s*=\\s*["\']|>)\\s*(\\d{4}-\\d\\d-\\d\\d)(?:T(\\d\\d:\\d\\d)(:\\d\\d)?)?').exec(s), t = m && dateExif(m[1] + ' ' + (m[2] || '12:00') + (m[3] || ':00')); if (t) return { t }; }
+  const p = b.toString('latin1', 1, 4) === 'PNG' ? s.indexOf('eXIf') : -1; if (p > 0) { try { const r = tiff(b, p + 4); if (r.t || r.la !== undefined) return r; } catch (e) { /* bloc abîmé */ } }
+  const i = /\x1c\x02\x37\x00\x08(\d{4})(\d\d)(\d\d)/.exec(s), t = i && dateExif(i[1] + '-' + i[2] + '-' + i[3] + ' 12:00:00'); return t ? { t } : {};
 }
 function lireFin(f, n) { const fd = fs.openSync(f, 'r'); try { const t = fs.fstatSync(fd).size, b = Buffer.alloc(Math.min(n, t)); return b.subarray(0, fs.readSync(fd, b, 0, b.length, t - b.length)); } finally { fs.closeSync(fd); } }
 
