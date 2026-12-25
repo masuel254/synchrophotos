@@ -13,7 +13,7 @@ const MOIS = 'janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre
 function nomAlbum(d) {
   const n = nfc(d).trim(), s = n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   if (!n || horsAlbum(n) || /^(19|20)\d\d([-_. ][01]?\d)?$/.test(s) || new RegExp('^([01]?\\d[-_. ]+)?(' + MOIS + ')([-_. ]+(19|20)\\d\\d)?$').test(s) || new RegExp('^(19|20)\\d\\d[-_. ]+(' + MOIS + ')$').test(s)) return '';
-  if (/^(nouveau dossier|new folder|google|telechargements?|downloads?|images?|photos?|google photos|depot|divers|vrac)([-_ ]*\(?\d+\)?)*$/.test(s)) return ''; return n;
+  if (/^(nouveau dossier|new folder|google|telechargements?|downloads?|images?|photos?|google photos|depot|divers|vrac)([-_ ]*\(?\d+\)?)*$/.test(s) || /^(photos?|images?|zip)?[-_ ]*\d{1,3}[-_ ]*(bis|ter)?([-_ ]*\(?\d{1,3}\)?)?$/.test(s)) return ''; return n; // « Photos-025bis », « 26 »
 }
 // Google nomme ses .zip « Photos-001.zip » pour une sélection et « Nom de l'album-001.zip » pour un album
 function albumZip(nom, dedans) {
@@ -26,6 +26,10 @@ async function creux(f, n) { const T = 1 << 18; if (n < 4 * T) return false; con
 
 // la date où s'arrête un dépôt, sans se laisser tromper par quelques photos égarées bien plus tard (appareil mal réglé)
 function derniere(l) { const t = l.slice().sort((a, b) => b - a); let k = 0; for (let n = 1; n < t.length && n <= t.length * 0.03; n++) if (t[n - 1] - t[n] > 60 * 864e5) k = n; return t[k] || 0; }
+// les photos d'un même dépôt, par périodes séparées de plus de 60 jours sans rien, la plus fournie d'abord : un appareil mal réglé se voit là
+function periodes(l) {
+  const s = l.slice().sort((a, b) => a.t - b.t), P = []; s.forEach((i, k) => { if (!k || i.t - s[k - 1].t > 60 * 864e5) P.push([]); P[P.length - 1].push(i.id); }); return P.sort((a, b) => b.length - a.length);
+}
 // Vidéo du même nom qu'une photo : cachée derrière elle seulement si c'est sûrement une Live Photo (elles existent depuis septembre 2015 et durent 3 secondes). Au moindre doute, elle s'affiche.
 const live = (i) => !i.dn && i.t >= Date.UTC(2015, 8, 1) && i.d > 0 && i.d <= 4;
 const DEPOTS = Date.UTC(2026, 11, 23); // le dépôt n'existait pas avant
@@ -67,6 +71,33 @@ class Depot {
     for (const l of t.split('\n')) { let o; try { o = JSON.parse(l); } catch (e) { continue; } if (o.i) suites[suites.length - 1].push(o.i); else if (suites[suites.length - 1].length) suites.push([]); }
     return suites.map((s) => { const vus = new Set(); return s.reverse().filter((x) => !vus.has(x) && vus.add(x)).reverse(); }); // .zip repris après une coupure : le dernier passage est complet
   }
+  // ce que contenait chaque dépôt, d'après le journal : { z: nom du .zip, j: heure de fin, ids, lots }
+  contenus() {
+    let t = ''; try { t = fs.readFileSync(this.journal, 'utf8'); } catch (e) { return []; } if (this.lus && this.lus.n === t.length) return this.lus.l; const l = []; let ids = new Set();
+    for (const x of t.split('\n')) {
+      let o; try { o = JSON.parse(x); } catch (e) { continue; } const d = l[l.length - 1];
+      if (o.i) ids.add(o.i); else if (o.lot) { if (d && d.j === o.lot.j && !ids.size) d.lots.push(o.lot); else { l.push({ z: o.lot.z || '', j: o.lot.j, ids: [...ids], lots: [o.lot], ig: 0 }); ids = new Set(); } } else if (o.zip && d) d.ig = o.ig || 0;
+    }
+    this.lus = { n: t.length, l }; return l;
+  }
+  static etat(i) { return i.z ? 'effacee' : i.x ? 'corbeille' : i.vd ? 'version' : i.lv ? 'live' : 'affichee'; }
+  contenu(j) {
+    const d = this.contenus().find((x) => x.j === j); if (!d) return null; const N = { affichee: 0, version: 0, live: 0, corbeille: 0, effacee: 0 }, ids = new Set();
+    for (const x of d.ids) { const i = this.mag.items.get(x); if (!i) continue; const e = Depot.etat(i); N[e]++; if (e === 'affichee') ids.add(i.id); else if (e === 'version') ids.add(this.mag.versions.principale(i).id); }
+    const s = (k) => d.lots.reduce((a, l) => a + (l[k] || 0), 0); return { z: d.z, j: d.j, n: s('n'), neuf: s('neuf'), live: s('lv'), versions: N.version, corbeille: N.corbeille, effacees: N.effacee, ignores: d.ig, ids: [...ids], periodes: this.periodes([...ids]) };
+  }
+  periodes(ids) { return periodes(ids.map((x) => this.mag.items.get(x)).filter((i) => i && !i.x && !i.z && !i.vd && !i.lv && i.t !== meta.SANS_DATE)); }
+  // pour chaque dépôt récent, le nombre de photos rangées ailleurs que dans sa période principale
+  ecarts() {
+    const c = this.contenus(), k = c.length + '|' + this.mag.rev; if (!this.ec || this.ec.k !== k) this.ec = { k, m: new Map(c.slice(-12).map((d) => [d.j, this.periodes(d.ids).slice(1).reduce((s, p) => s + p.length, 0)])) }; return this.ec.m;
+  }
+  // cherche un nom de fichier partout, photos cachées et corbeille comprises
+  fichiers(q) {
+    const lettres = (s) => nfc(s).normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, ''), sans = (n) => (meta.type(n) ? n.slice(0, n.length - path.extname(n).length) : n), k = lettres(sans(String(q || '').trim())); if (k.length < 3) return { n: 0, liste: [] };
+    const l = [...this.mag.items.values()].filter((i) => lettres(sans(i.n)).includes(k) || (i.tn && lettres(sans(i.tn)).includes(k))), rang = (i) => (i.z ? 2 : i.x ? 1 : 0), liste = l.sort((a, b) => rang(a) - rang(b) || b.t - a.t).slice(0, 100), dans = new Map(liste.map((i) => [i.id, []]));
+    for (const d of this.contenus()) if (d.z) for (const x of d.ids) if (dans.has(x)) dans.get(x).push(d.z);
+    return { n: l.length, liste: liste.map((i) => ({ id: i.id, p: this.mag.versions.principale(i).id, n: i.n, t: i.t, dn: i.dn, etat: Depot.etat(i), zips: [...new Set(dans.get(i.id))].slice(-3) })) };
+  }
   appliquer(o) { if (o.i) { this.poses.delete(o.i); this.poses.set(o.i, o.j); } else if (o.lot) { this.lots.push(o.lot); if (this.lots.length > 60) this.lots.shift(); } else if (o.zip) this.zipsFaits.set(o.zip, o); }
   noter(l) { if (!l.length) return; l.forEach((o) => this.appliquer(o)); fs.appendFileSync(this.journal, l.map((o) => JSON.stringify(o)).join('\n') + '\n'); }
   sauver() { const n = this.etatF + '.neuf'; fs.writeFileSync(n, JSON.stringify(this.etat)); fs.renameSync(n, this.etatF); }
@@ -80,7 +111,7 @@ class Depot {
     for (const id of this.poses.keys()) { const p = this.mag.items.get(id), i = p && this.mag.versions.principale(p); if (!i || i.z || i.x || i.lv) continue; der.push(i.id); if (i.dn) { if (i.t === meta.SANS_DATE) sansDate++; continue; } const k = mois(i.t), e = m[k] = m[k] || [0, i.t, i.t]; e[0]++; if (i.t < e[1]) e[1] = i.t; if (i.t > e[2]) e[2] = i.t; }
     const vifs = this.actif === 'rangement' ? this.recents.map((x) => this.mag.items.get(x)).filter((i) => i && !i.z && !i.x && !i.vd && !i.lv && i.m === 1).map((i) => i.id) : []; // rangées à l'instant, dès que leur vignette est prête
     let zn = 0, zs = 0; for (const z of this.zips()) if (z.sur) { zn++; zs += z.s; }
-    return { dossier: 'SynchroPhotos/Depot Google', actif: this.actif, pause: this.pause, encours: this.encours, copie: this.copie, message: this.message, refus: [...this.refus].slice(0, 200).map(([p, r]) => ({ p, r: r.r })), zips: { n: zn, s: zs }, lots: this.lots.slice(-12).reverse(), arret: this.arret(), mois: m, sansDate, derniers: [...new Set([...vifs, ...der.reverse()])].slice(0, 10), debut: this.debut(), finis: Object.keys(this.etat.finis).sort(), libre: this.mag.libre() };
+    return { dossier: 'SynchroPhotos/Depot Google', actif: this.actif, pause: this.pause, encours: this.encours, copie: this.copie, message: this.message, refus: [...this.refus].slice(0, 200).map(([p, r]) => ({ p, r: r.r })), zips: { n: zn, s: zs }, lots: this.lots.slice(-12).reverse().map((l) => Object.assign({ ec: l.z ? this.ecarts().get(l.j) || 0 : 0 }, l)), arret: this.arret(), mois: m, sansDate, derniers: [...new Set([...vifs, ...der.reverse()])].slice(0, 10), debut: this.debut(), finis: Object.keys(this.etat.finis).sort(), libre: this.mag.libre() };
   }
   regler(o) {
     const bon = (x) => /^(19|20)\d\d-(0[1-9]|1[0-2])$/.test(x || '');

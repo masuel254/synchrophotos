@@ -205,6 +205,8 @@ async function api(req, res, u, p) {
   if (p === 'import' && M === 'GET') return oui(imp.resume());
   if (p === 'import' && M === 'POST') { const o = await lireJson(req); if (o.supprimer) imp.supprimer(String(o.supprimer)); else imp.demander(o); return oui(imp.resume()); }
   if (p === 'depot' && M === 'GET') return oui(dep.resume());
+  if (p === 'depot/zip' && M === 'GET') { const d = dep.contenu(+u.searchParams.get('j')); if (!d) throw new Refus(404, 'Ce dépôt n\'est plus dans le journal.'); return oui(d); }
+  if (p === 'fichiers' && M === 'GET') return oui(dep.fichiers(u.searchParams.get('q'))); // cherche un nom, photos cachées et corbeille comprises
   if (p === 'controle' && M === 'GET') return oui(ctl.resume());
   if (p === 'personnes' && M === 'GET') { pers.tic(); return oui(Object.assign(pers.liste(), { nuit: visages() })); }
   if ((m = /^personnes\/([0-9]{1,9})$/.exec(p)) && M === 'GET') { const g = pers.un(m[1]); if (!g) throw new Refus(404, 'Ce groupe n\'existe plus.'); return oui({ groupe: g }); }
