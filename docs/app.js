@@ -77,7 +77,7 @@ function lacher(e) { CH.cours.delete(e); if (e.complete && e.naturalWidth) retur
 document.addEventListener('scroll', () => chPlus(70), { capture: true, passive: true });
 document.addEventListener('load', (e) => { if (CH.cours.delete(e.target)) { CH.vues.add(e.target.dataset.id); chPlus(0); } }, true);
 document.addEventListener('error', (e) => { if (!CH.cours.has(e.target)) return; if (!navigator.onLine) { lacher(e.target); CH.pause = performance.now() + 3000; } CH.cours.delete(e.target); chPlus(100); }, true);
-function caseH(i) { return `<a href="#" class="case${S.ids.has(i.id) ? ' oui' : ''}" data-id="${i.id}" role="button" aria-label="${i.k === 'v' ? 'Vidéo' : 'Photo'}, ${esc(fCourt(i.t))}${i.v ? ', ' + esc(i.v) : ''}">${i.m === 1 && (CH.vite || !CH.vues.has(i.id)) ? `<img data-src="${i.id}" alt="" decoding="async">` : imgde(i)}<span class="coche">${ic('ok')}</span>${i.k === 'v' ? `<span class="duree">${i.d ? duree(i.d) : ''}${ic('lire')}</span>` : ''}${i.f ? `<span class="fav">${ic('etoile', 'plein')}</span>` : ''}</a>`; }
+function caseH(i) { return `<a href="#" class="case${S.ids.has(i.id) ? ' oui' : ''}" data-id="${i.id}" draggable="false" role="button" aria-label="${i.k === 'v' ? 'Vidéo' : 'Photo'}, ${esc(fCourt(i.t))}${i.v ? ', ' + esc(i.v) : ''}">${i.m === 1 && (CH.vite || !CH.vues.has(i.id)) ? `<img data-src="${i.id}" alt="" decoding="async">` : imgde(i)}<span class="coche">${ic('ok')}</span>${i.k === 'v' ? `<span class="duree">${i.d ? duree(i.d) : ''}${ic('lire')}</span>` : ''}${i.f ? `<span class="fav">${ic('etoile', 'plein')}</span>` : ''}</a>`; }
 function grille(hote, items, opt = {}) {
   if (G) G.fin(); const defil = opt.defil || V, secs = [], M = opt.max || 200; let g = null;
   items.forEach((i) => { const j = opt.jours ? jourDe(i.t) : 0; if (!g || g.j !== j || g.l.length >= M) { g = { j, l: [], tete: opt.jours && (!g || g.j !== j) }; secs.push(g); } g.l.push(i); });
@@ -87,13 +87,15 @@ function grille(hote, items, opt = {}) {
   const dessiner = (n) => { const s = secs[n]; els[n].innerHTML = (s.tete ? `<div class="jour"><h2>${esc(dateJour(s.l[0].t))}</h2><span>${esc(nomLieu(s))}</span><button data-jour="${s.j}" class="${s.l.every((i) => S.ids.has(i.id)) ? 'tout' : ''}" aria-label="Sélectionner ce jour">${ic('rond')}</button></div>` : '') + `<div class="cases">${s.l.map(caseH).join('')}</div>`; chPlus(0); };
   const io = new IntersectionObserver((es) => es.forEach((e) => { const n = +e.target.dataset.n; if (e.isIntersecting) { if (!e.target.firstChild) dessiner(n); } else if (e.target.firstChild) e.target.textContent = ''; }), { root: defil, rootMargin: '900px 0px' });
   taille(); els.forEach((e) => io.observe(e)); const ro = new ResizeObserver(taille); ro.observe(hote);
-  G = { items, secs, hote, defil, redessiner: () => els.forEach((e, n) => { if (e.firstChild) dessiner(n); }), date: (y) => { let a = 0, b = els.length - 1; const base = defil.getBoundingClientRect().top; while (a < b) { const m = (a + b + 1) >> 1; if (els[m].getBoundingClientRect().top - base <= y) a = m; else b = m - 1; } return secs[a] && secs[a].l[0].t; }, voir: (id) => { const n = secs.findIndex((s) => s.l.some((i) => i.id === id)); if (n < 0) return; const r = els[n].getBoundingClientRect(), k = secs[n].l.findIndex((i) => i.id === id), h = (r.height - (secs[n].tete ? 52 : 0)) / Math.ceil(secs[n].l.length / col), y = r.top + (secs[n].tete ? 52 : 0) + Math.floor(k / col) * h; const d = defil.getBoundingClientRect(); if (y < d.top + 60 || y + h > d.bottom - 90) defil.scrollTop += y - d.top - d.height / 2 + h / 2; }, fin: () => { io.disconnect(); ro.disconnect(); G = null; } };
+  // coches mises à jour sur place : les vignettes ne sont pas redessinées, et la case sous le doigt reste la même
+  const marquer = () => els.forEach((e, n) => { if (!e.firstChild) return; e.querySelectorAll('.case').forEach((c) => c.classList.toggle('oui', S.ids.has(c.dataset.id))); const b = e.querySelector('[data-jour]'); if (b) b.classList.toggle('tout', secs[n].l.every((i) => S.ids.has(i.id))); });
+  G = { items, secs, hote, defil, marquer, date: (y) => { let a = 0, b = els.length - 1; const base = defil.getBoundingClientRect().top; while (a < b) { const m = (a + b + 1) >> 1; if (els[m].getBoundingClientRect().top - base <= y) a = m; else b = m - 1; } return secs[a] && secs[a].l[0].t; }, voir: (id) => { const n = secs.findIndex((s) => s.l.some((i) => i.id === id)); if (n < 0) return; const r = els[n].getBoundingClientRect(), k = secs[n].l.findIndex((i) => i.id === id), h = (r.height - (secs[n].tete ? 52 : 0)) / Math.ceil(secs[n].l.length / col), y = r.top + (secs[n].tete ? 52 : 0) + Math.floor(k / col) * h; const d = defil.getBoundingClientRect(); if (y < d.top + 60 || y + h > d.bottom - 90) defil.scrollTop += y - d.top - d.height / 2 + h / 2; }, fin: () => { io.disconnect(); ro.disconnect(); G = null; } };
   return G;
 }
 
 // appui long ou rond : sélection
 let tL, longue = false, dep = null;
-document.addEventListener('pointerdown', (e) => { const c = e.target.closest('.case'); longue = false; clearTimeout(tL); if (!c) return; dep = [e.clientX, e.clientY]; tL = setTimeout(() => { longue = true; choisir([c.dataset.id]); if (navigator.vibrate) navigator.vibrate(10); }, 420); });
+document.addEventListener('pointerdown', (e) => { const c = e.target.closest('.case'); longue = false; clearTimeout(tL); if (!c) return; dep = [e.clientX, e.clientY]; tL = setTimeout(() => { longue = true; if (GL.doigt && G) GL.commencer(c.dataset.id); else choisir([c.dataset.id]); if (navigator.vibrate) navigator.vibrate(10); }, 420); });
 document.addEventListener('pointermove', (e) => { if (dep && Math.hypot(e.clientX - dep[0], e.clientY - dep[1]) > 9) clearTimeout(tL); });
 ['pointerup', 'pointercancel'].forEach((n) => document.addEventListener(n, () => clearTimeout(tL))); document.addEventListener('contextmenu', (e) => { if (e.target.closest('.case')) e.preventDefault(); });
 document.addEventListener('click', (e) => {
@@ -101,10 +103,42 @@ document.addEventListener('click', (e) => {
   if (c) { e.preventDefault(); if (longue) { longue = false; return; } if (S.ids.size || S.vers || S.mode) choisir([c.dataset.id]); else if (G) lecteur(G.items, c.dataset.id); }
   else if (j && G) { const l = G.items.filter((i) => jourDe(i.t) === +j.dataset.jour).map((i) => i.id), t = l.every((x) => S.ids.has(x)); l.forEach((x) => (t ? S.ids.delete(x) : S.ids.add(x))); barreSel(); }
 });
+// Doigt posé puis glissé : toutes les vignettes entre le départ et le doigt ; en revenant, elles sont enlevées. En haut ou en bas, la page défile seule.
+// Départ : appui long, ou glissement de côté quand on est déjà en train de sélectionner (vers le haut ou le bas, la page défile comme d'habitude).
+const GL = {
+  doigt: null, on: false,
+  zone() { const d = G.defil.getBoundingClientRect(), h = $('#selection .h'), b = $('#selection .b'); return [Math.max(d.top, h ? h.getBoundingClientRect().bottom : 0), Math.min(d.bottom, b ? b.getBoundingClientRect().top : innerHeight)]; },
+  commencer(id) { GL.rang = new Map(G.items.map((i, k) => [i.id, k])); if (!GL.rang.has(id)) return; GL.g = G; GL.a = GL.b = GL.rang.get(id); GL.avant = new Set(S.ids); GL.on = true; GL.bouge = false; S.ids.add(id); barreSel(); GL.tour = requestAnimationFrame(GL.defiler); },
+  // rang de la vignette sous le doigt ; à côté d'une ligne incomplète ou sur une date : la dernière vignette juste avant
+  sous() {
+    const [h, b] = GL.zone(), x = Math.max(2, Math.min(innerWidth - 2, GL.doigt[0])), y = Math.max(h + 3, Math.min(b - 3, GL.doigt[1])), s = document.elementsFromPoint(x, y).map((e) => e.closest('.sec')).find(Boolean), l = s ? s.querySelectorAll('.case') : []; if (!l.length || !GL.rang.has(l[0].dataset.id)) return GL.b;
+    let n = 0; for (const c of l) { const r = c.getBoundingClientRect(); if (r.bottom < y || (r.top <= y && r.left <= x)) n++; else if (r.top > y) break; } return Math.max(0, GL.rang.get(l[0].dataset.id) + n - 1);
+  },
+  suivre() {
+    const n = GL.sous(), v = GL.b; if (n === v) return; GL.b = n; GL.bouge = true; const d = Math.min(GL.a, n), f = Math.max(GL.a, n);
+    for (let k = Math.min(v, n); k <= Math.max(v, n); k++) { const x = G.items[k].id; if ((k >= d && k <= f) || GL.avant.has(x)) S.ids.add(x); else S.ids.delete(x); } barreSel();
+  },
+  defiler() {
+    if (!GL.on) return; if (G !== GL.g) return GL.finir(); const [h, b] = GL.zone(), y = GL.doigt[1], M = 70, v = y < h + M ? -(h + M - y) : y > b - M ? y - b + M : 0;
+    if (v && (GL.parti || Math.abs(y - GL.y0) > 12)) { GL.parti = true; const s = G.defil.scrollTop; G.defil.scrollTop = s + Math.max(-24, Math.min(24, Math.sign(v) * Math.ceil(Math.abs(v) / 4))); if (G.defil.scrollTop !== s) GL.suivre(); } GL.tour = requestAnimationFrame(GL.defiler);
+  },
+  finir() { if (GL.on && !GL.bouge && G === GL.g && GL.avant.has(G.items[GL.a].id)) { S.ids.delete(G.items[GL.a].id); barreSel(); } GL.on = GL.parti = false; GL.doigt = null; cancelAnimationFrame(GL.tour); }, // appui long sans glisser sur une photo cochée : décochée
+};
+document.addEventListener('touchstart', (e) => {
+  const c = e.target.closest('.case'); if (e.touches.length > 1) { if (GL.doigt) { clearTimeout(tL); GL.finir(); } return; } if (!c || !G) return; const t = e.touches[0], T = e.target, id = c.dataset.id; GL.doigt = [t.clientX, t.clientY]; GL.y0 = t.clientY; const x0 = t.clientX, y0 = t.clientY; let libre = true;
+  // écouté sur la case elle-même : la page peut l'enlever en défilant, le doigt reste suivi
+  const suit = (m) => {
+    if (!GL.doigt) return; const q = m.touches[0], dx = Math.abs(q.clientX - x0), dy = Math.abs(q.clientY - y0); GL.doigt = [q.clientX, q.clientY];
+    if (!GL.on && libre && Math.max(dx, dy) > 6) { libre = false; if (dx > dy && m.cancelable && (S.ids.size || S.vers || S.mode)) { clearTimeout(tL); longue = true; GL.commencer(id); } }
+    if (GL.on) { if (m.cancelable) m.preventDefault(); GL.suivre(); }
+  }, fin = (m) => { ['touchmove', 'touchend', 'touchcancel'].forEach((n) => T.removeEventListener(n, n === 'touchmove' ? suit : fin)); if (GL.on && m.cancelable) m.preventDefault(); GL.finir(); };
+  T.addEventListener('touchmove', suit, { passive: false }); T.addEventListener('touchend', fin, { passive: false }); T.addEventListener('touchcancel', fin);
+}, { passive: true });
+document.addEventListener('dragstart', (e) => { if (e.target.closest && e.target.closest('.case')) e.preventDefault(); });
 function choisir(l) { l.forEach((x) => (S.ids.has(x) ? S.ids.delete(x) : S.ids.add(x))); barreSel(); }
 function finSel() { S.ids.clear(); S.vers = null; S.mode = false; barreSel(); }
 function barreSel() {
-  const b = $('#selection'), n = S.ids.size, on = n || S.vers || S.mode; V.classList.toggle('choisir', !!on); b.hidden = !on; $('#barre').hidden = !!on || !R.barre; if (G) G.redessiner(); if (!on) return;
+  const b = $('#selection'), n = S.ids.size, on = n || S.vers || S.mode; V.classList.toggle('choisir', !!on); b.hidden = !on; $('#barre').hidden = !!on || !R.barre; if (G) G.marquer(); if (!on) return;
   const prop = R.nom === 'refaire' && RA.p[R.arg], dansA = R.nom === 'album' && E.albums.get(R.arg), corb = R.nom === 'tri' && R.arg === 'corbeille', al = S.vers && (E.albums.get(S.vers) || RA.vers(S.vers));
   b.innerHTML = `<div class="h"><button class="rond" data-a="fin" aria-label="Annuler">${ic('croix')}</button><span>${n ? pl(n, 'sélectionnée') : 'Choisis les photos'}</span>${G && G.items.length && S.mode !== 'montage' ? `<button class="tous" data-a="tous">${G.items.every((i) => S.ids.has(i.id)) ? 'Tout décocher' : al ? 'Tout' : 'Tout sélectionner'}</button>` : ''}${al ? `<button class="bouton" style="width:auto;min-height:44px" data-a="versalbum" ${n ? '' : 'disabled'}>Ajouter</button>` : S.mode === 'montage' ? `<button class="bouton" style="width:auto;min-height:44px" data-a="montage" ${n > 1 ? '' : 'disabled'}>Créer</button>` : ''}</div>` + (al || S.mode === 'montage' ? '' : `<div class="b${corb ? '' : dansA ? ' sept huit' : ' sept'}">${(corb ? [['annuler', 'Restaurer', 'restaurer'], ['poubelle', 'Effacer', 'effacer']] : [['partage', 'Partager', 'partager'], ['plus', dansA ? 'Ajouter' : 'Ajouter à', 'ajouter'], ['creer', 'Créer', 'creer'], ['date', 'Date', 'date'], ['pivoter', 'Pivoter', 'pivoter'], dansA || prop ? ['croix', 'Retirer', 'retirer'] : null, prop ? null : ['poubelle', 'Corbeille', 'corbeille'], ['etoile', 'Favori', 'favori']]).filter(Boolean).map(([i, t, a]) => `<button class="act" data-a="${a}" ${n ? '' : 'disabled'}>${ic(i)}${t}</button>`).join('')}</div>`);
 }
@@ -630,7 +664,7 @@ async function miniatures(f, k) { // l'iPhone sait lire ses HEIC et ses vidéos 
   } finally { URL.revokeObjectURL(u); if (k === 'v' && s) { s.removeAttribute('src'); s.load(); } }
 }
 // Une version plus récente de l'appli est en ligne : elle se recharge toute seule, sauf au milieu de quelque chose. Une seule fois par version, pour ne jamais tourner en rond.
-const APPLI = '0.1.51'; let appliVue = 0;
+const APPLI = '0.1.52'; let appliVue = 0;
 async function rafraichirAppli() {
   if (Date.now() - appliVue < 60000) return; appliVue = Date.now(); let v; try { v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch (e) { return; } // sans réseau : plus tard
   if (!v || v === APPLI || sessionStorage.getItem('appli') === v || Q.actif || Z.actif || L || montage.ouvert() || !$('#feuille').hidden || S.ids.size || S.vers || S.mode) return;
