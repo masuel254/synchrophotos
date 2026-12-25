@@ -15,10 +15,12 @@ const paquet = mag.paquet = new Paquet(mag, { reserve: RESERVE }), lecture = { n
 paquet.calme = () => suivi.repos() > 20e3 && Date.now() - lecture.t > 1500 && !minis.actif && !imp.actif && !rep.actif && !comp.actif && dep.actif !== 'rangement'; // ni copie, ni photos en train de défiler
 const dep = new Depot(mag, minis, { reserve: RESERVE, imports: imp.dossier, calme: +process.env.SP_DEPOT_CALME || undefined, occupe: () => suivi.repos() < 60e3 || imp.actif || !!rep.actif || comp.actif, ecran: () => minis.presse.size > 0 });
 const ctl = new (require('./controle').Controle)(mag, { occupe: () => suivi.repos() < 60e3 || Date.now() - lecture.t < 5e3 || imp.actif || !!rep.actif || comp.actif || dep.actif === 'rangement' || minis.presse.size > 0 }); // tous les fichiers relus une fois, au calme
-// Essai des visages (visages.js, un programme à part) : on lui dit d'attendre pendant un envoi, un rangement ou une visite dans l'appli, et on lit son bilan.
+// Visages (visages.js, un programme à part, la nuit) : on lui dit d'attendre pendant un envoi, un rangement, le contrôle des fichiers ou une visite dans l'appli, et on lit son bilan.
 const VIS = path.join(mag.prive, 'visages');
-setInterval(() => { if ((suivi.repos() < 5 * 60e3 || Date.now() - lecture.t < 60e3 || minis.actif || imp.actif || rep.actif || comp.actif || dep.actif === 'rangement') && fs.existsSync(VIS)) fs.writeFile(path.join(VIS, 'occupe'), '', () => {}); }, 20e3);
-const visages = () => { try { const e = JSON.parse(fs.readFileSync(path.join(VIS, 'etat.json'), 'utf8')); delete e.ids; delete e.detail; e.age = Date.now() - (e.tic || 0); return e; } catch (e) { return null; } };
+setInterval(() => { if ((suivi.repos() < 5 * 60e3 || Date.now() - lecture.t < 60e3 || minis.actif || imp.actif || rep.actif || comp.actif || dep.actif === 'rangement' || ctl.actif) && fs.existsSync(VIS)) fs.writeFile(path.join(VIS, 'occupe'), '', () => {}); }, 20e3);
+const consigne = () => { try { return JSON.parse(fs.readFileSync(path.join(VIS, 'consigne.json'), 'utf8')); } catch (e) { return {}; } };
+const pers = new (require('./personnes').Personnes)(mag, minis, { occupe: () => suivi.repos() < 60e3 || Date.now() - lecture.t < 1500 || minis.presse.size > 0 });
+const visages = () => { try { const e = JSON.parse(fs.readFileSync(path.join(VIS, 'etat.json'), 'utf8')); delete e.ids; delete e.detail; e.age = Date.now() - (e.tic || 0); e.stop = !!consigne().arret; return e; } catch (e) { return null; } };
 imp.ancien = (nom) => { const a = mag.albumNomme(nom); return a && [...rep.albums.values()].includes(a.id) ? a : null; };
 
 // ---------- Réglages et mot de passe ----------
@@ -204,6 +206,12 @@ async function api(req, res, u, p) {
   if (p === 'import' && M === 'POST') { const o = await lireJson(req); if (o.supprimer) imp.supprimer(String(o.supprimer)); else imp.demander(o); return oui(imp.resume()); }
   if (p === 'depot' && M === 'GET') return oui(dep.resume());
   if (p === 'controle' && M === 'GET') return oui(ctl.resume());
+  if (p === 'personnes' && M === 'GET') { pers.tic(); return oui(Object.assign(pers.liste(), { nuit: visages() })); }
+  if ((m = /^personnes\/([0-9]{1,9})$/.exec(p)) && M === 'GET') { const g = pers.un(m[1]); if (!g) throw new Refus(404, 'Ce groupe n\'existe plus.'); return oui({ groupe: g }); }
+  if (p === 'personnes' && M === 'POST') {
+    const o = await lireJson(req); if (o.action === 'analyse') { fs.mkdirSync(VIS, { recursive: true }); fs.writeFileSync(path.join(VIS, 'consigne.json'), JSON.stringify({ arret: !!o.arret, t: Date.now() })); return oui({ nuit: visages() }); }
+    const g = pers.agir(o); return oui({ groupe: g ? pers.vue(g) : null });
+  }
   if (p === 'depot/periode' && M === 'POST') { const o = await lireJson(req); return oui(dep.periode((Array.isArray(o.ids) ? o.ids : []).slice(0, 5000).map(String))); }
   if (p === 'depot' && M === 'POST') { dep.regler(await lireJson(req)); return oui(dep.resume()); }
   if (p === 'maj' && M === 'GET') return oui(await maj.etat());
@@ -231,6 +239,10 @@ const serveur = http.createServer(async (req, res) => {
     if (p.startsWith('api/')) return await api(req, res, u, p.slice(4));
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new Refus(405, 'non');
     let m;
+    if ((m = /^m\/([0-9a-f]{20}-[0-9]{1,3})\/v$/.exec(p))) { // un visage
+      if (!peutVoir(req, u)) throw new Refus(401, 'connexion nécessaire'); const i = mag.items.get(m[1].slice(0, 20)); if (!i || i.z) throw new Refus(404, 'inconnue');
+      const f = await pers.decoupe(m[1]); if (!f) throw new Refus(404, 'pas encore prête'); return fichier(req, res, f, await fsp.stat(f), { 'Cache-Control': 'private, max-age=31536000, immutable' });
+    }
     if ((m = /^m\/([0-9a-f]{20})\/(s|m)$/.exec(p)) || (m = /^o\/([0-9a-f]{20})$/.exec(p))) {
       if (!peutVoir(req, u)) throw new Refus(401, 'connexion nécessaire'); const i = mag.items.get(m[1]); if (!i || i.z) throw new Refus(404, 'inconnue');
       if (m[2] === 'm' && i.mp) await minis.grande(i).catch((e) => console.error('Miniature impossible :', i.id, e.message)); 
@@ -252,6 +264,6 @@ const serveur = http.createServer(async (req, res) => {
 });
 serveur.requestTimeout = 0; serveur.headersTimeout = 60000; serveur.keepAliveTimeout = 65000;
 serveur.listen(PORT, '127.0.0.1', () => { console.log('SynchroPhotos ' + VERSION + ' : ' + mag.items.size + ' éléments, port ' + PORT); menage(); mag.datesAlbums(); setTimeout(() => minis.manquantes(), 5000); });
-setTimeout(() => paquet.remplir(), 20e3); setInterval(() => paquet.remplir(), 10 * 60e3); setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setInterval(() => rep.tic(), 60e3); setInterval(() => dep.tic(), Math.min(15e3, dep.calme)); setTimeout(() => rep.tic(), 15e3); setInterval(() => maj.tic(), 10e3); setTimeout(() => imp.tic(), 10e3); setInterval(() => ctl.tic(), +process.env.SP_CONTROLE || 60e3);
+setTimeout(() => paquet.remplir(), 20e3); setInterval(() => paquet.remplir(), 10 * 60e3); setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setInterval(() => rep.tic(), 60e3); setInterval(() => dep.tic(), Math.min(15e3, dep.calme)); setTimeout(() => rep.tic(), 15e3); setInterval(() => maj.tic(), 10e3); setTimeout(() => imp.tic(), 10e3); setTimeout(() => pers.tic(), 8e3); setInterval(() => pers.tic(), 5 * 60e3); setInterval(() => ctl.tic(), +process.env.SP_CONTROLE || 60e3);
 // mise à jour : on laisse finir les photos en cours d'envoi vers l'écran (8 secondes au plus)
-process.on('SIGTERM', () => { ctl.fin = true; suivi.sauver(); sauverR(); serveur.close(() => process.exit(0)); serveur.closeIdleConnections(); setTimeout(() => process.exit(0), 8000); });
+process.on('SIGTERM', () => { ctl.fin = true; if (pers.ts) pers.ecrire(); suivi.sauver(); sauverR(); serveur.close(() => process.exit(0)); serveur.closeIdleConnections(); setTimeout(() => process.exit(0), 8000); });

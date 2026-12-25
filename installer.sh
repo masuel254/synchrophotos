@@ -46,7 +46,7 @@ if [ "$NEUVE" != "$ICI" ]; then
   fi
   curl -fsSL --max-time 300 "$SRC" -o $T/a.tgz && mkdir $T/x && tar -xzf $T/a.tgz -C $T/x --strip-components=1 --wildcards '*/serveur/*' '*/docs/*' || fin "téléchargement incomplet"
   N=$T/n; mkdir $N && mv $T/x/serveur $N/serveur && mv $T/x/docs $N/appli || fin "téléchargement incomplet"
-  for f in serveur/serveur.js serveur/lieux.tsv appli/index.html appli/app.js appli/albums.js appli/montage.js; do [ -s $N/$f ] || fin "fichier manquant : $f"; done
+  for f in serveur/serveur.js serveur/lieux.tsv appli/index.html appli/app.js appli/albums.js appli/personnes.js appli/montage.js; do [ -s $N/$f ] || fin "fichier manquant : $f"; done
   for f in $N/serveur/*.js $N/appli/*.js; do node --check "$f" || fin "fichier invalide : $f"; done
   if [ -d $OPT ] && occupe; then fin "copie en cours, mise à jour reportée"; fi   # une copie a pu commencer pendant le téléchargement
   rm -rf $OPT.neuf $OPT.avant; mkdir -p "$(dirname $OPT)"; mkdir $OPT.neuf; cp -r $N/serveur $N/appli $OPT.neuf/
@@ -164,7 +164,7 @@ visages() {
   fi
   cat > $T/visages.service <<FIN
 [Unit]
-Description=SynchroPhotos : essai de reconnaissance des personnes
+Description=SynchroPhotos : reconnaissance des personnes
 RequiresMountsFor="$MNT"
 [Service]
 Type=oneshot
@@ -175,7 +175,7 @@ TimeoutStartSec=5h
 Nice=19
 IOSchedulingClass=idle
 CPUWeight=5
-CPUQuota=15%
+CPUQuota=25%
 MemoryHigh=300M
 MemoryMax=340M
 MemorySwapMax=0
@@ -195,7 +195,7 @@ ReadWritePaths="$ETAT"
 FIN
   cat > $T/visages.timer <<FIN
 [Unit]
-Description=SynchroPhotos : essai de reconnaissance des personnes, la nuit
+Description=SynchroPhotos : reconnaissance des personnes, la nuit
 [Timer]
 OnCalendar=*-*-* 01:30:00 Europe/Paris
 [Install]
@@ -206,5 +206,5 @@ FIN
   [ $C = 0 ] || { systemctl daemon-reload; systemctl enable synchrophotos-visages.timer >/dev/null 2>&1; systemctl restart synchrophotos-visages.timer; }
 }
 # Pas pendant un envoi, ni quand quelqu'un attend devant le bouton « Mettre à jour maintenant » : la minuterie suivante s'en charge.
-[ "${1:-}" = suite ] || occupe || visages || echo "SynchroPhotos : essai des visages non installé"
+[ "${1:-}" = suite ] || occupe || visages || echo "SynchroPhotos : recherche des visages non installée"
 fin "en marche ($(tr -d '{}"\n' < $OPT/appli/version.json))"

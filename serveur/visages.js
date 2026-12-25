@@ -1,9 +1,9 @@
-// Essai de reconnaissance des personnes : cherche les visages de 100 photos, la nuit, et mesure le temps et la mémoire.
+// Reconnaissance des personnes : cherche les visages de toutes les photos, la nuit, en plusieurs fois. Le serveur les regroupe ensuite (personnes.js).
 // Programme à part, lancé par le système (synchrophotos-visages.timer), avec sa propre limite de mémoire et sans aucun accès au réseau : rien ne sort de la maison.
 // Il s'arrête de lui-même si les caméras ou la mémoire en souffrent, et attend quand SynchroPhotos range ou reçoit des photos. Il reprend où il en était la nuit suivante.
 // Modèles : YuNet (visages, licence MIT) et SFace (reconnaissance, Apache 2.0), du dépôt opencv_zoo. Moteur : onnxruntime (MIT).
 'use strict';
-const fs = require('fs'), os = require('os'), path = require('path'), { execFile } = require('child_process');
+const fs = require('fs'), os = require('os'), path = require('path'), { execFile } = require('child_process'), { coder } = require('./personnes');
 const COTE = 640, LU = 1280, SEUIL = 0.8, N = 112;
 // place des yeux, du nez et de la bouche dans un visage remis droit
 const REF = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
@@ -81,49 +81,54 @@ function cameras() { // enregistrements en cours
 }
 const dors = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// une photo sur n, de la plus ancienne à la plus récente : toutes les époques sont essayées
-function choisir(catalogue, mini, combien) {
+// toutes les photos à regarder, la plus récente d'abord (celles de la veille passent donc avant la suite des anciennes)
+function choisir(catalogue) {
   const m = new Map(); for (const l of lisible(catalogue).split('\n')) { if (!l) continue; let o; try { o = JSON.parse(l); } catch (e) { continue; } if (o.id) { if (o.k === 'p' && o.m === 1 && !o.z && !o.x && !o.vd && !/\.(png|gif)$/i.test(o.n)) m.set(o.id, o.t); else m.delete(o.id); } }
-  const l = [...m].sort((a, b) => a[1] - b[1]).map((x) => x[0]), pas = Math.max(1, l.length / (combien * 1.2)), r = []; // un peu plus que nécessaire : certaines n'ont pas encore d'image d'écran
-  for (let k = 0; k < l.length && r.length < combien; k += pas) { const id = l[Math.floor(k)]; if (!r.includes(id) && fs.existsSync(path.join(mini, id.slice(0, 2), id + '-m.jpg'))) r.push(id); }
-  return { ids: r, stock: l.length };
+  return [...m].sort((a, b) => b[1] - a[1]).map((x) => x[0]);
 }
+// Le propriétaire a touché « Arrêter » dans l'appli, ou « Reprendre » (l'heure compte : elle annule un abandon)
+const consigne = (dos) => { try { return JSON.parse(fs.readFileSync(path.join(dos, 'consigne.json'), 'utf8')); } catch (e) { return {}; } };
 
-async function essai({ racine, moteur, combien = 100, pause = 30000, minDepart = 380, minMarche = 90 }) {
-  const prive = path.join(racine, '.synchro'), dos = path.join(prive, 'visages'), etatF = path.join(dos, 'etat.json'), res = path.join(dos, 'essai.jsonl'), mini = path.join(prive, 'mini');
-  fs.mkdirSync(dos, { recursive: true }); let e = {}; try { e = JSON.parse(fs.readFileSync(etatF, 'utf8')); } catch (x) { /* premier essai */ }
-  if (e.etat === 'fini' || e.etat === 'abandon') return e;
+async function analyser({ racine, moteur, duree = 4.75 * 3600e3, pause = 30000, minDepart = 380, minMarche = 90, chercheur }) {
+  const debut = Date.now(), prive = path.join(racine, '.synchro'), dos = path.join(prive, 'visages'), etatF = path.join(dos, 'etat.json'), res = path.join(dos, 'essai.jsonl'), mini = path.join(prive, 'mini'); // « essai.jsonl » : commencé par l'essai du 24/12/2026, la suite s'y ajoute
+  fs.mkdirSync(dos, { recursive: true }); let e = {}; try { e = JSON.parse(fs.readFileSync(etatF, 'utf8')); } catch (x) { /* première nuit */ }
+  if (e.v !== 2) e = { v: 2, memoire: e.memoire, ms: e.ms, cpu: e.cpu, soucis: 0, nuits: 0 }; // l'essai sur 100 photos est fini : maintenant, toutes
   const sauver = (o) => { Object.assign(e, o, { tic: Date.now() }); const n = etatF + '.neuf'; fs.writeFileSync(n, JSON.stringify(e)); fs.renameSync(n, etatF); };
-  const arreter = (raison) => { sauver({ etat: e.nuits >= 3 ? 'abandon' : 'arret', raison }); return e; };
-  if (e.nuits >= 5) { sauver({ etat: 'abandon', raison: 'Interrompu cinq nuits de suite.' }); return e; } // coupé à chaque fois par la limite de mémoire
-  const libre = dispo(); sauver({ etat: 'marche', raison: '', nuits: (e.nuits || 0) + 1, libreDepart: libre, libreMin: Math.min(e.libreMin || Infinity, libre) });
+  const arreter = (raison) => { sauver({ etat: e.soucis >= 5 ? 'abandon' : 'arret', raison, pause: false }); return e; };
+  const c0 = consigne(dos); if (c0.arret) return e; if (c0.t > (e.repris || 0)) Object.assign(e, { soucis: 0, repris: c0.t });
+  if (e.soucis >= 5) { sauver({ etat: 'abandon', raison: e.raison || 'Interrompu cinq nuits de suite.' }); return e; } // coupé à chaque fois, par exemple par la limite de mémoire
+  const vus = new Set(); let rates = 0, visages = 0, avec = 0;
+  for (const l of lisible(res).split('\n')) { const m = /^\{"id":"([^"]+)"/.exec(l); if (!m || !l.endsWith('}') || vus.has(m[1])) continue; vus.add(m[1]); if (l.includes('"rate":1')) rates++; const n = l.split('"b":').length - 1; visages += n; if (n) avec++; }
+  const toutes = choisir(path.join(prive, 'catalogue.jsonl')), ids = toutes.filter((id) => !vus.has(id)); let faits = toutes.length - ids.length;
+  const bilan = () => ({ total: toutes.length, faits, rates, visages, avec, memoire: Math.max(e.memoire || 0, memoire()) });
+  if (!ids.length) { sauver(Object.assign({ etat: 'fini', raison: '', fin: Date.now(), pause: false, soucis: 0 }, bilan())); return e; }
+  const libre = dispo(); sauver(Object.assign({ etat: 'marche', raison: '', nuits: (e.nuits || 0) + 1, soucis: (e.soucis || 0) + 1, libreDepart: libre, libreMin: libre }, bilan()));
   process.once('SIGTERM', () => { arreter('Interrompu, la suite viendra la nuit prochaine.'); process.exit(0); });
   if (libre < minDepart) return arreter('Pas assez de mémoire libre : ' + libre + ' Mo.');
   let cam = Infinity; for (let k = 0; k < 3; k++) { cam = Math.min(cam, cameras()); await dors(pause / 15); } sauver({ cameras: cam });
-  if (!e.ids || !e.ids.length) { const c = choisir(path.join(prive, 'catalogue.jsonl'), mini, combien); if (!c.ids.length) return arreter('Aucune photo à essayer pour le moment.'); sauver({ ids: c.ids, stock: c.stock, total: c.ids.length }); }
-  const faits = new Map(); for (const l of lisible(res).split('\n')) { try { const o = JSON.parse(l); faits.set(o.id, o); } catch (x) { /* ligne coupée par une panne */ } }
-  if (faits.size) fs.appendFileSync(res, '\n'); // après une coupure, repartir sur une ligne propre
-  const bilan = () => { const l = [...faits.values()], bon = l.filter((o) => !o.rate), moy = (k) => (bon.length ? Math.round(bon.reduce((s, o) => s + o[k], 0) / bon.length) : 0); return { faits: l.length, rates: l.length - bon.length, visages: bon.reduce((s, o) => s + o.f.length, 0), avec: bon.filter((o) => o.f.length).length, ms: moy('ms'), cpu: moy('cpu'), memoire: Math.max(e.memoire || 0, memoire()) }; };
+  if (vus.size) fs.appendFileSync(res, '\n'); // après une coupure, repartir sur une ligne propre
   let manque = 0, vu = 0; const garde = () => { // rend une raison d'arrêter, ou rien
-    const l = dispo(); if (l < (e.libreMin || Infinity)) e.libreMin = l; if (l < minMarche) return 'Mémoire presque pleine : ' + l + ' Mo libres.';
-    if (Date.now() - vu >= pause) { vu = Date.now(); manque = cameras() < cam ? manque + 1 : 0; if (manque >= 5) return 'Une caméra n\'enregistrait plus.'; } return '';
+    const l = dispo(); if (l < e.libreMin) e.libreMin = l; if (l < minMarche) return 'Mémoire presque pleine : ' + l + ' Mo libres.';
+    if (Date.now() - vu >= pause) { vu = Date.now(); if (consigne(dos).arret) return 'Arrêté par toi.'; manque = cameras() < cam ? manque + 1 : 0; if (manque >= 5) return 'Une caméra n\'enregistrait plus.'; } return '';
   };
   const occupe = () => { try { return Date.now() - fs.statSync(path.join(dos, 'occupe')).mtimeMs < Math.max(90000, pause * 3); } catch (x) { return false; } };
-  const c = await Chercheur.ouvrir(moteur);
-  for (const id of e.ids) {
-    if (faits.has(id)) continue; let r;
-    while (occupe()) { if ((r = garde())) return arreter(r); sauver({ pause: true }); await dors(pause); }
+  const trop = () => Date.now() - debut > duree, c = chercheur || await Chercheur.ouvrir(moteur); let n = 0, note = 0;
+  for (const id of ids) {
+    let r; while (occupe() && !trop()) { if ((r = garde())) return arreter(r); sauver({ pause: true }); await dors(pause); }
+    if (trop()) { sauver(Object.assign({ etat: 'attente', raison: '', pause: false, soucis: 0 }, bilan())); return e; } // assez pour cette nuit
     if ((r = garde())) return arreter(r);
-    const t = Date.now(), u = processeur(); let o; try { const f = await c.visages(path.join(mini, id.slice(0, 2), id + '-m.jpg')); o = { id, f, ms: Date.now() - t, cpu: Math.round(processeur() - u) }; } catch (x) { o = { id, f: [], rate: 1 }; }
-    fs.appendFileSync(res, JSON.stringify(o) + '\n'); faits.set(id, o); sauver(Object.assign({ pause: false }, bilan()));
+    const f = path.join(mini, id.slice(0, 2), id + '-m.jpg'); if (!fs.existsSync(f)) continue; // son image d'écran n'est pas encore faite : une autre nuit
+    const t = Date.now(), u = processeur(); let o; try { o = { id, f: (await c.visages(f)).map((g) => Object.assign(g, { v: coder(g.v) })) }; } catch (x) { o = { id, f: [], rate: 1 }; rates++; }
+    fs.appendFileSync(res, JSON.stringify(o) + '\n'); faits++; visages += o.f.length; if (o.f.length) avec++; const p = 1 / Math.min(200, ++n + (e.ms ? 20 : 0)); if (!o.rate) { e.ms = Math.round((e.ms || 0) * (1 - p) + (Date.now() - t) * p); e.cpu = Math.round((e.cpu || 0) * (1 - p) + (processeur() - u) * p); }
+    if (Date.now() - note > pause / 6) { note = Date.now(); sauver(Object.assign({ pause: false, soucis: n >= 50 ? 0 : e.soucis }, bilan())); }
   }
-  sauver(Object.assign({ etat: 'fini', fin: Date.now(), pause: false }, bilan())); return e;
+  sauver(Object.assign({ etat: faits >= toutes.length ? 'fini' : 'attente', fin: Date.now(), pause: false, soucis: 0 }, bilan())); return e;
 }
-module.exports = { Chercheur, choisir, essai, redresser, trier, lirePpm };
+module.exports = { Chercheur, choisir, analyser, redresser, trier, lirePpm };
 
 if (require.main === module) {
   const racine = process.env.SP_DOSSIER; if (!racine || !fs.existsSync(path.join(racine, '.synchro', 'disque'))) { console.error('Disque de la Freebox absent.'); process.exit(0); }
   const n = (x) => +process.env[x] || undefined;
-  essai({ racine, moteur: process.env.SP_MOTEUR, combien: n('SP_COMBIEN'), pause: n('SP_PAUSE_MS'), minDepart: n('SP_MIN_DEPART') }).then((e) => { console.log('Visages : ' + e.etat + ', ' + (e.faits || 0) + ' sur ' + (e.total || 0) + (e.raison ? ', ' + e.raison : '')); process.exit(0); })
-    .catch((x) => { console.error('Visages :', x.message); const f = path.join(racine, '.synchro', 'visages', 'etat.json'); try { const e = JSON.parse(fs.readFileSync(f, 'utf8')); e.etat = e.nuits >= 3 ? 'abandon' : 'arret'; e.raison = 'Le programme de reconnaissance n\'a pas démarré.'; e.detail = String(x.message).slice(0, 300); e.tic = Date.now(); fs.writeFileSync(f, JSON.stringify(e)); } catch (y) { /* disque absent */ } process.exit(1); });
+  analyser({ racine, moteur: process.env.SP_MOTEUR, duree: n('SP_DUREE_MS'), pause: n('SP_PAUSE_MS'), minDepart: n('SP_MIN_DEPART') }).then((e) => { console.log('Visages : ' + e.etat + ', ' + (e.faits || 0) + ' sur ' + (e.total || 0) + (e.raison ? ', ' + e.raison : '')); process.exit(0); })
+    .catch((x) => { console.error('Visages :', x.message); const f = path.join(racine, '.synchro', 'visages', 'etat.json'); try { const e = JSON.parse(fs.readFileSync(f, 'utf8')); e.soucis = (e.soucis || 0) + (e.etat === 'marche' ? 0 : 1); e.etat = e.soucis >= 5 ? 'abandon' : 'arret'; e.raison = 'Le programme de reconnaissance n\'a pas démarré.'; e.detail = String(x.message).slice(0, 300); e.tic = Date.now(); fs.writeFileSync(f, JSON.stringify(e)); } catch (y) { /* disque absent */ } process.exit(1); });
 }

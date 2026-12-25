@@ -1,5 +1,5 @@
 // Garde l'appli (pas les photos) pour qu'elle s'ouvre même sans réseau. Toujours la version du serveur quand il répond.
-const C = 'synchrophotos-1', F = ['./', 'app.css', 'app.js', 'montage.js', 'albums.js', 'leaflet.js', 'leaflet.css', 'figtree.woff2', 'icone-192.png', 'icone-180.png', 'manifest.webmanifest'];
+const C = 'synchrophotos-1', F = ['./', 'app.css', 'app.js', 'montage.js', 'albums.js', 'personnes.js', 'leaflet.js', 'leaflet.css', 'figtree.woff2', 'icone-192.png', 'icone-180.png', 'manifest.webmanifest'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(F))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((l) => Promise.all(l.filter((k) => k !== C && k.startsWith('synchrophotos-')).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

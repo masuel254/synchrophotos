@@ -1,0 +1,144 @@
+// Personnes : regroupe les visages trouvés la nuit par visages.js. Rien ne sort de la maison, et rien n'est modifié dans les photos.
+// Un groupe = une personne, ou une partie de ses photos (un enfant qui grandit fait souvent plusieurs groupes) : lui donner le même prénom qu'à un autre les réunit.
+// Ce que le propriétaire décide (prénoms, visages retirés, « pas la même personne ») n'est jamais défait par le regroupement automatique.
+'use strict';
+const fs = require('fs'), fsp = require('fs/promises'), path = require('path'), image = require('./image');
+const DIM = 128, ECH = 300, NET = 30; // 128 nombres par visage, gardés sur un octet ; sous 30 points de large, un visage est trop flou pour être comparé
+const SEUIL = 0.55, REUNIR = 0.65, PEUT = 0.4; // ressemblance pour entrer dans un groupe, pour réunir deux groupes tout seul, pour poser la question
+const respire = () => new Promise((r) => setTimeout(r, 4));
+const coder = (v) => Buffer.from(Int8Array.from(v, (x) => Math.max(-127, Math.min(127, Math.round(x * ECH)))).buffer).toString('base64');
+const decoder = (v) => { if (typeof v !== 'string') v = coder(v); const b = Buffer.from(v, 'base64'); return new Int8Array(b.buffer, b.byteOffset, b.length); };
+const cle = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const cos = (a, b) => { let s = 0; for (let k = 0; k < DIM; k++) s += a[k] * b[k]; return s; };
+
+class Personnes {
+  constructor(mag, minis, { occupe = () => false } = {}) {
+    Object.assign(this, { mag, minis, occupe }); this.dos = path.join(mag.prive, 'visages'); this.res = path.join(this.dos, 'essai.jsonl'); this.f = path.join(this.dos, 'personnes.json');
+    this.lu = 0; this.photos = new Map(); this.V = new Int8Array(DIM * 256); this.n = 0; this.w = []; this.g = []; this.p = []; this.groupes = new Map(); this.suite = 1; this.range = {}; this.non = {}; this.actif = false; this.neufs = 0; this.rev = 0; this.coupes = new Map();
+    try { const o = JSON.parse(fs.readFileSync(this.f, 'utf8')); this.suite = o.suite; this.range = o.range; this.non = o.non || {}; for (const g of o.groupes) this.groupes.set(g.id, Object.assign(g, { l: [], s: new Float64Array(DIM) })); }
+    catch (e) { if (e.code !== 'ENOENT') { console.error('Personnes illisibles, mises de côté :', e.message); try { fs.renameSync(this.f, this.f + '.' + Date.now()); } catch (x) { /* disque absent */ } } this.groupes.clear(); this.range = {}; this.non = {}; this.suite = 1; }
+  }
+  // photo encore visible : ni corbeille, ni effacée, ni autre version d'une photo
+  vive(id) { const i = this.mag.items.get(id); return !!i && !i.z && !i.x && !i.vd; }
+  vect(k) { return this.V.subarray(k * DIM, k * DIM + DIM); }
+  mettre(k, g) { this.g[k] = g.id; g.l.push(k); const v = this.vect(k); for (let j = 0; j < DIM; j++) g.s[j] += v[j]; g.u = null; }
+  oter(k) { const g = this.groupes.get(this.g[k]); if (!g) return; g.l = g.l.filter((x) => x !== k); const v = this.vect(k); for (let j = 0; j < DIM; j++) g.s[j] -= v[j]; g.u = null; this.g[k] = 0; if (!g.l.length && !g.nom) this.groupes.delete(g.id); }
+  creer() { const g = { id: this.suite++, l: [], s: new Float64Array(DIM) }; this.groupes.set(g.id, g); return g; }
+  moyen(g) { if (!g.u) { const n = Math.hypot(...g.s) || 1; g.u = Float32Array.from(g.s, (x) => x / n); } return g.u; }
+  ids(g) { const s = new Set(); for (const k of g.l) if (this.vive(this.p[k])) s.add(this.p[k]); return [...s]; }
+
+  // les nouvelles lignes du programme de nuit, par petits morceaux ; une ligne pas encore finie attendra
+  async lire() {
+    let fh; try { fh = await fsp.open(this.res, 'r'); } catch (e) { if (e.code === 'ENOENT') return 0; throw e; } let n = 0;
+    try {
+      const b = Buffer.alloc(1 << 20);
+      for (;;) {
+        const { bytesRead } = await fh.read(b, 0, b.length, this.lu), fin = b.subarray(0, bytesRead).lastIndexOf(10); if (fin < 0) break;
+        for (const l of b.toString('utf8', 0, fin).split('\n')) { let o; try { o = JSON.parse(l); } catch (e) { continue; } if (o && o.id && Array.isArray(o.f) && !this.photos.has(o.id)) { this.photos.set(o.id, []); for (let k = 0; k < o.f.length; k++) n += this.ajouter(o.id, k, o.f[k]); } }
+        this.lu += fin + 1; await respire();
+      }
+    } finally { await fh.close(); }
+    return n;
+  }
+  ajouter(id, rang, f) {
+    if (!(f.c >= NET)) return 0; const v = decoder(f.v); if (v.length !== DIM) return 0;
+    if ((this.n + 1) * DIM > this.V.length) { const w = new Int8Array(this.V.length * 2); w.set(this.V); this.V = w; }
+    const k = this.n++; this.V.set(v, k * DIM); this.p[k] = id; this.w[k] = { b: f.b, c: f.c, s: f.s, r: rang }; this.g[k] = 0; this.photos.get(id).push(k);
+    const g = this.groupes.get((this.range[id] || {})[rang]); if (g) this.mettre(k, g); return 1; // déjà rangé avant un redémarrage
+  }
+  // à qui ressemble ce visage ? la moyenne de ses trois plus proches dans chaque groupe
+  proches(k) {
+    const v = this.vect(k), id = this.p[k], pris = new Set(this.photos.get(id).map((x) => this.g[x])), non = new Set(this.non[id + ':' + this.w[k].r] || []), r = [];
+    for (const g of this.groupes.values()) {
+      if (!g.l.length || pris.has(g.id) || non.has(g.id)) continue; let a = -1e9, b = -1e9, c = -1e9; // jamais deux fois la même personne sur une photo
+      for (const x of g.l) { let s = 0; const o = x * DIM, V = this.V; for (let j = 0; j < DIM; j++) s += v[j] * V[o + j]; if (s > a) { c = b; b = a; a = s; } else if (s > b) { c = b; b = s; } else if (s > c) c = s; }
+      const n = Math.min(3, g.l.length); r.push([(n === 1 ? a : n === 2 ? (a + b) / 2 : (a + b + c) / 3) / (ECH * ECH), g]);
+    }
+    return r.sort((x, y) => y[0] - x[0]);
+  }
+  async tic() {
+    if (this.actif) return; this.actif = true;
+    try {
+      await this.lire(); let t = Date.now(), faits = 0;
+      const l = []; for (let k = 0; k < this.n; k++) if (!this.g[k] && this.vive(this.p[k])) l.push(k); l.sort((a, b) => this.w[b].c - this.w[a].c); // les visages les plus nets d'abord
+      for (const k of l) { if (this.g[k]) continue; const [m] = this.proches(k); this.mettre(k, m && m[0] >= SEUIL ? m[1] : this.creer()); this.noter(k); faits++; if (Date.now() - t > 25) { await respire(); while (this.occupe()) await new Promise((r) => setTimeout(r, 1000)); t = Date.now(); } }
+      if (faits) { await this.reunir(); this.rev++; this.sauver(); }
+    } catch (e) { console.error('Personnes :', e.code || e.message); } finally { this.actif = false; }
+  }
+  noter(k) { const o = this.range[this.p[k]] = this.range[this.p[k]] || {}; o[this.w[k].r] = this.g[k]; }
+  // deux groupes qui se ressemblent beaucoup n'en font qu'un, sauf s'ils ont deux prénoms, si on a dit non, ou s'ils sont souvent côte à côte sur les photos
+  possible(a, b) { if ((a.nom && b.nom && cle(a.nom) !== cle(b.nom)) || (a.non || []).includes(b.id) || (b.non || []).includes(a.id) || !!a.cache !== !!b.cache) return false; const s = new Set(a.l.map((k) => this.p[k])); let n = 0; for (const k of b.l) if (s.has(this.p[k])) n++; return n <= Math.min(a.l.length, b.l.length) * 0.05; }
+  async reunir() {
+    for (let tour = 0; tour < 5; tour++) {
+      const G = [...this.groupes.values()].filter((g) => g.l.length > 1).sort((a, b) => b.l.length - a.l.length); let t = Date.now(), bouge = false;
+      for (let x = 0; x < G.length; x++) for (let y = x + 1; y < G.length; y++) {
+        const a = G[x], b = G[y]; if (!this.groupes.has(a.id)) break; if (!this.groupes.has(b.id)) continue;
+        if (cos(this.moyen(a), this.moyen(b)) >= REUNIR && this.possible(a, b)) { this.fondre(a, b); bouge = true; } if (Date.now() - t > 25) { await respire(); t = Date.now(); }
+      }
+      if (!bouge) return;
+    }
+  }
+  fondre(a, b) { // b rejoint a ; le prénom et les refus sont gardés
+    if (!a.nom && b.nom) a.nom = b.nom; if (!a.couv && b.couv) a.couv = b.couv; a.non = [...new Set([...(a.non || []), ...(b.non || [])])].filter((x) => x !== a.id && x !== b.id);
+    for (const g of this.groupes.values()) if (g.non && g.non.includes(b.id)) g.non = [...new Set(g.non.map((x) => (x === b.id ? a.id : x)))].filter((x) => x !== g.id);
+    for (const c in this.non) if (this.non[c].includes(b.id)) this.non[c] = this.non[c].map((x) => (x === b.id ? a.id : x));
+    for (const k of b.l) { this.mettre(k, a); this.noter(k); } this.groupes.delete(b.id);
+  }
+  sauver() {
+    clearTimeout(this.ts); this.ts = setTimeout(() => this.ecrire(), 1500);
+  }
+  ecrire() {
+    clearTimeout(this.ts); this.ts = null; if (!fs.existsSync(path.join(this.mag.prive, 'disque'))) return;
+    const o = { suite: this.suite, groupes: [...this.groupes.values()].map((g) => ({ id: g.id, nom: g.nom, cache: g.cache, non: g.non && g.non.length ? g.non : undefined, couv: g.couv })), non: this.non, range: this.range }, n = this.f + '.neuf';
+    try { fs.mkdirSync(this.dos, { recursive: true }); fs.writeFileSync(n, JSON.stringify(o), { mode: 0o600 }); fs.renameSync(n, this.f); } catch (e) { console.error('Personnes non enregistrées :', e.code || e.message); }
+  }
+
+  // ---------- Pour l'appli ----------
+  tete(g) { // le visage qui représente le groupe : choisi, sinon net et proche des autres
+    const l = g.l.filter((k) => this.vive(this.p[k])); if (!l.length) return null; const c = g.couv ? l.find((k) => this.p[k] + ':' + this.w[k].r === g.couv) : undefined; if (c !== undefined) return this.nommer(c);
+    const u = this.moyen(g); let m = l[0], v = -1; for (const k of l) { const s = cos(this.vect(k), u) / ECH + Math.min(this.w[k].c, 160) / 400; if (s > v) { v = s; m = k; } } return this.nommer(m);
+  }
+  nommer(k) { return this.p[k] + '-' + this.w[k].r; }
+  vue(g) { const l = this.ids(g); return { id: g.id, nom: g.nom || '', cache: g.cache ? 1 : 0, n: l.length, tete: this.tete(g) }; }
+  liste() {
+    const l = [], seuls = []; let visages = 0; for (const g of this.groupes.values()) { const v = this.vue(g); if (!v.n) continue; visages += v.n; if (v.n > 1 || v.nom) l.push(v); else seuls.push(v); }
+    l.sort((a, b) => (b.nom ? 1 : 0) - (a.nom ? 1 : 0) || b.n - a.n); return { rev: this.rev, groupes: l, seuls: seuls.slice(0, 400), nSeuls: seuls.length, visages, photos: this.photos.size, range: this.actif };
+  }
+  un(id) {
+    const g = this.groupes.get(+id); if (!g) return null; const l = g.l.filter((k) => this.vive(this.p[k])), proches = [];
+    if (l.length) for (const h of this.groupes.values()) { if (h === g || !h.l.length || h.cache) continue; const s = cos(this.moyen(g), this.moyen(h)); if (s >= PEUT) proches.push([s, h]); }
+    const bons = []; for (const [, h] of proches.sort((a, b) => b[0] - a[0]).slice(0, 40)) if (bons.length < 6 && this.possible(g, h) && this.ids(h).length) bons.push(h);
+    return Object.assign(this.vue(g), { visages: l.map((k) => ({ id: this.p[k], v: this.nommer(k) })), proches: bons.map((h) => this.vue(h)) });
+  }
+  visage(nom) { const m = /^([0-9a-f]{20})-([0-9]{1,3})$/.exec(nom), l = m && this.photos.get(m[1]); return l ? l.find((k) => this.w[k].r === +m[2]) : undefined; }
+  agir(o) {
+    const g = this.groupes.get(+o.id); if (!g) return null; let r = g;
+    if (o.action === 'nom') { // le même prénom qu'un autre groupe : c'est la même personne
+      const nom = String(o.nom || '').replace(/\s+/g, ' ').trim().slice(0, 60); if (!nom) delete g.nom; else { const h = [...this.groupes.values()].find((x) => x !== g && x.nom && cle(x.nom) === cle(nom)); if (h) { this.fondre(h, g); r = h; } else g.nom = nom; }
+    } else if (o.action === 'reunir') { const h = this.groupes.get(+o.avec); if (!h || h === g) return null; if (h.nom && !g.nom) { this.fondre(h, g); r = h; } else this.fondre(g, h); }
+    else if (o.action === 'differents') { const h = this.groupes.get(+o.avec); if (!h || h === g) return null; g.non = [...new Set([...(g.non || []), h.id])]; }
+    else if (o.action === 'retirer') { // « ce n'est pas cette personne » : chaque visage repart dans son propre groupe, et ne revient jamais dans celui-ci
+      for (const x of (Array.isArray(o.visages) ? o.visages : []).slice(0, 2000)) { const k = this.visage(String(x)); if (k === undefined || this.g[k] !== g.id) continue; const c = this.p[k] + ':' + this.w[k].r; if (g.couv === c) delete g.couv; this.non[c] = [...new Set([...(this.non[c] || []), g.id])]; this.oter(k); const [m] = this.proches(k); this.mettre(k, m && m[0] >= SEUIL ? m[1] : this.creer()); this.noter(k); }
+    } else if (o.action === 'cacher') { if (o.cache) g.cache = 1; else delete g.cache; }
+    else if (o.action === 'couverture') { const k = this.visage(String(o.visage)); if (k === undefined || this.g[k] !== g.id) return null; g.couv = this.p[k] + ':' + this.w[k].r; }
+    else return null;
+    this.rev++; this.sauver(); return this.groupes.has(r.id) ? r : null;
+  }
+  // le visage découpé dans l'image d'écran, gardé pour la fois suivante
+  async decoupe(nom) {
+    const k = this.visage(nom); if (k === undefined) return null; const f = path.join(this.dos, 'tetes', nom.slice(0, 2), nom + '.jpg'); if (image.plein(f)) return f;
+    if (!this.coupes.has(nom)) this.coupes.set(nom, (this.fileC = (this.fileC || Promise.resolve()).catch(() => {}).then(() => this.couper(k, f))).finally(() => this.coupes.delete(nom))); // un seul découpage à la fois
+    return (await this.coupes.get(nom)) ? f : null;
+  }
+  async couper(k, f) {
+    const i = this.mag.items.get(this.p[k]); if (!i || i.z) return false; if (i.mp) await this.minis.grande(i).catch(() => {});
+    const src = this.mag.miniature(i.id, 'm'), d = await image.lancer('vipsheader', ['-a', src]), W = +((/^width: (\d+)/m.exec(d || '') || [])[1]), H = +((/^height: (\d+)/m.exec(d || '') || [])[1]); if (!W || !H) return false;
+    const [x, y, w, h] = this.w[k].b, c = Math.max(8, Math.min(W, H, Math.round(Math.max(w * W, h * H) * 1.5))), g = (m, M) => Math.max(0, Math.min(M - c, Math.round(m - c / 2))), t = path.join(this.mag.tmp, 'tete-' + this.nommer(k));
+    try {
+      if ((await image.lancer('vips', ['crop', src, t + '-a.jpg[Q=90]', String(g((x + w / 2) * W, W)), String(g((y + h / 2) * H, H)), String(c), String(c)])) === null) return false;
+      if ((await image.lancer('vipsthumbnail', [t + '-a.jpg', '-s', '240x240', '-o', t + '-b.jpg[Q=80,strip]'])) === null || !image.plein(t + '-b.jpg')) return false;
+      fs.mkdirSync(path.dirname(f), { recursive: true }); fs.copyFileSync(t + '-b.jpg', f + '.neuf'); fs.renameSync(f + '.neuf', f); return true;
+    } finally { fs.rmSync(t + '-a.jpg', { force: true }); fs.rmSync(t + '-b.jpg', { force: true }); }
+  }
+}
+module.exports = { Personnes, coder, decoder };
