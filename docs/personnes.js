@@ -5,7 +5,10 @@ const PE = {
   l: null, seuls: false, caches: false, choix: null, max: 120,
   lire() { if (!PE.l) { try { PE.l = JSON.parse(localStorage.getItem('personnes')); } catch (e) { PE.l = null; } } return PE.l; },
   async charger() { const r = await api('GET', 'personnes'); PE.l = r; try { localStorage.setItem('personnes', JSON.stringify(r)); } catch (e) { /* mémoire de l'iPhone pleine */ } return r; },
-  tete: (v) => `<img class="visage" src="${media('m/' + v + '/v')}" alt="" loading="lazy" decoding="async">`,
+  vus: new Map(), // visages déjà affichés : ils reviennent tout de suite, sans passer par l'attente
+  tete: (v) => `<img class="visage${PE.vus.has(v) ? ' la' : ''}" data-f="${v}" src="${esc(PE.vus.get(v) || media('m/' + v + '/v'))}" alt="" ${PE.vus.has(v) ? 'decoding="sync"' : 'loading="lazy" decoding="async"'}>`,
+  // redessine sans toucher aux visages déjà là : les mêmes images sont reprises, affichées ou en route
+  redessiner(html) { const m = new Map($$('img.visage', V).map((i) => [i.dataset.f, i])); V.innerHTML = html; $$('img.visage', V).forEach((i) => { const a = m.get(i.dataset.f); if (a) { m.delete(i.dataset.f); i.replaceWith(a); } }); },
   ouiNon: () => `<button data-r="oui">${ic('ok')}Oui</button><button data-r="non">${ic('croix')}Non</button>`,
   carte: (g) => `<button class="tetep" data-va="personne-${g.id}"><span class="im">${PE.tete(g.tete)}</span><strong${g.nom ? '' : ' class="sans"'}>${esc(g.nom || 'Qui est-ce ?')}</strong><small>${pl(g.n, 'photo')}</small></button>`,
   // pour Collections : les personnes déjà connues de l'iPhone, sans attendre
@@ -32,16 +35,17 @@ const PE = {
   // ---------- Pages ----------
   vues: {
     personnes() {
-      const ici = () => R.nom === 'personnes', dessiner = (r) => {
+      let fait = false; const ici = () => R.nom === 'personnes', cle = (r) => JSON.stringify([r.groupes, r.seuls, r.nSeuls, PE.nuit(r.nuit)]), dessiner = (r) => {
         const y = V.scrollTop, l = r.groupes.filter((g) => !g.cache), c = r.groupes.filter((g) => g.cache), noms = l.filter((g) => g.nom), sans = l.filter((g) => !g.nom); barre('collections');
-        V.innerHTML = haut('Personnes', `<button class="rond" id="pn" aria-label="Recherche des visages">${ic('info')}</button>`) + (l.length ? '<div class="texte"><p>Touche un visage pour voir ses photos et lui donner un prénom. Le même prénom réunit deux groupes.</p></div>' : r.nSeuls ? '' : vide('personne', r.range ? 'Un instant…' : 'Pas encore de visages', r.range ? 'La Freebox regroupe les visages.' : 'La Freebox les cherche quand elle est tranquille.'))
+        PE.redessiner(haut('Personnes', `<button class="rond" id="pn" aria-label="Recherche des visages">${ic('info')}</button>`) + (l.length ? '<div class="texte"><p>Touche un visage pour voir ses photos et lui donner un prénom. Le même prénom réunit deux groupes.</p></div>' : r.nSeuls ? '' : vide('personne', r.range ? 'Un instant…' : 'Pas encore de visages', r.range ? 'La Freebox regroupe les visages.' : 'La Freebox les cherche quand elle est tranquille.'))
           + (noms.length ? `<div class="tetes3">${noms.map(PE.carte).join('')}</div>` : '') + (sans.length ? (noms.length ? '<div class="titre"><h2>Sans prénom</h2></div>' : '') + `<div class="tetes3">${sans.slice(0, PE.max).map(PE.carte).join('')}</div>` + (sans.length > PE.max ? '<div class="bloc"><button class="bouton clair" id="pm">Voir plus</button></div>' : '') : '')
           + (r.nSeuls ? `<div class="titre"><h2>Vus une seule fois : ${nb(r.nSeuls)}</h2><button id="ps">${PE.seuls ? 'Masquer' : 'Afficher'}</button></div>${PE.seuls ? `<div class="tetes3">${r.seuls.map(PE.carte).join('')}</div>` : ''}` : '') + (c.length ? `<div class="titre"><h2>Personnes cachées : ${nb(c.length)}</h2><button id="pc">${PE.caches ? 'Masquer' : 'Afficher'}</button></div>${PE.caches ? `<div class="tetes3">${c.map(PE.carte).join('')}</div>` : ''}` : '')
-          + `<div class="lignes">${ligne('lune', PE.nuit(r.nuit) || 'La recherche commencera dès que la Freebox sera tranquille', 'Recherche des visages', '', 'id="pl2"')}</div>`;
+          + `<div class="lignes">${ligne('lune', PE.nuit(r.nuit) || 'La recherche commencera dès que la Freebox sera tranquille', 'Recherche des visages', '', 'id="pl2"')}</div>`);
         entete(); V.scrollTop = y; const b = (s, f) => { if ($(s)) $(s).onclick = f; }; ['#pn', '#pl2'].forEach((s) => b(s, () => PE.bilan(r.nuit || {}))); b('#ps', () => { PE.seuls = !PE.seuls; dessiner(PE.l); }); b('#pc', () => { PE.caches = !PE.caches; dessiner(PE.l); }); b('#pm', () => { PE.max += 300; dessiner(PE.l); });
       };
       const p = PE.lire(); if (p) dessiner(p); else { barre('collections'); V.innerHTML = haut('Personnes') + vide('personne', 'Un instant…', 'Lecture des visages.'); }
-      const suivre = async () => { try { const r = await PE.charger(); if (!ici() || !$('#feuille').hidden) return; dessiner(r); if (r.range) setTimeout(() => ici() && suivre(), 3000); } catch (e) { if (ici() && !PE.l) { V.innerHTML = haut('Personnes') + vide('personne', 'Pas encore disponible', e.statut === 404 ? 'La Freebox installera cette page avec sa prochaine mise à jour.' : e.message); entete(); } else if (ici()) dire(e.message); } }; suivre();
+      let vu = p ? cle(p) : ''; // une page déjà parcourue ne bouge pas sous le doigt : les nouveaux visages y seront à la prochaine visite
+      const suivre = async () => { try { const r = await PE.charger(); if (!ici()) return; const k = cle(r), vide_ = !$('.tetep', V); if (k !== vu && $('#feuille').hidden && (vide_ || !fait || V.scrollTop < 60)) { vu = k; dessiner(r); } fait = true; if (r.range) setTimeout(() => ici() && suivre(), vide_ ? 3000 : 15000); } catch (e) { if (ici() && !PE.l) { V.innerHTML = haut('Personnes') + vide('personne', 'Pas encore disponible', e.statut === 404 ? 'La Freebox installera cette page avec sa prochaine mise à jour.' : e.message); entete(); } else if (ici()) dire(e.message); } }; suivre();
     },
     async personne(id) {
       const ici = () => R.nom === 'personne' && R.arg === id, connu = (PE.lire()?.groupes || []).find((g) => g.id === +id); PE.choix = null; barre('collections'); V.innerHTML = haut('') + `<div class="albtete"><h1>${esc(connu?.nom || 'Qui est-ce ?')}</h1></div>`;
@@ -81,5 +85,5 @@ const PE = {
   },
 };
 // un visage pas encore découpé : on le redemande tout seul, de moins en moins souvent
-document.addEventListener('load', (e) => { if (e.target.classList?.contains('visage')) e.target.classList.add('la'); }, true);
+document.addEventListener('load', (e) => { const i = e.target; if (!i.classList?.contains('visage')) return; i.classList.add('la'); if (PE.vus.size > 3000) PE.vus.clear(); PE.vus.set(i.dataset.f, i.getAttribute('src')); }, true);
 document.addEventListener('error', (e) => { const i = e.target; if (!i.classList?.contains('visage')) return; const n = +i.dataset.n || 0; if (n > 7) return i.classList.add('la'); i.dataset.n = n + 1; setTimeout(() => { if (i.isConnected) { const u = i.src; i.removeAttribute('src'); i.src = u.replace(/([?&])e=[0-9]+$/, '') + (u.includes('?') && !/\?e=/.test(u) ? '&' : '?') + 'e=' + (n + 1); } }, Math.min(30000, 1500 * 2 ** n)); }, true);
