@@ -19,7 +19,7 @@ const ctl = new (require('./controle').Controle)(mag, { occupe: () => suivi.repo
 const VIS = path.join(mag.prive, 'visages');
 setInterval(() => { if ((suivi.repos() < 5 * 60e3 || Date.now() - lecture.t < 60e3 || minis.actif || imp.actif || rep.actif || comp.actif || dep.actif === 'rangement' || ctl.actif) && fs.existsSync(VIS)) fs.writeFile(path.join(VIS, 'occupe'), '', () => {}); }, 20e3);
 const consigne = () => { try { return JSON.parse(fs.readFileSync(path.join(VIS, 'consigne.json'), 'utf8')); } catch (e) { return {}; } };
-const pers = new (require('./personnes').Personnes)(mag, minis, { occupe: () => suivi.repos() < 60e3 || Date.now() - lecture.t < 1500 || minis.presse.size > 0 });
+const pers = new (require('./personnes').Personnes)(mag, minis, { occupe: () => suivi.repos() < 60e3 || Date.now() - lecture.t < 1500 || minis.presse.size > 0 || dep.actif === 'rangement' });
 const visages = () => { try { const e = JSON.parse(fs.readFileSync(path.join(VIS, 'etat.json'), 'utf8')); delete e.ids; delete e.detail; e.age = Date.now() - (e.tic || 0); e.stop = !!consigne().arret; return e; } catch (e) { return null; } };
 imp.ancien = (nom) => { const a = mag.albumNomme(nom); return a && [...rep.albums.values()].includes(a.id) ? a : null; };
 
@@ -227,7 +227,7 @@ async function api(req, res, u, p) {
 function signature(f) { const b = Buffer.alloc(16), fd = fs.openSync(f, 'r'); fs.readSync(fd, b, 0, 16, 0); fs.closeSync(fd); const s = b.toString('latin1'); if (b[0] === 0xff && b[1] === 0xd8) return '.jpg'; if (s.startsWith('\x89PNG')) return '.png'; if (s.startsWith('GIF8')) return '.gif'; if (s.slice(4, 8) === 'ftyp') return /^(heic|heix|mif1|heim|heis|hevc)/.test(s.slice(8, 12)) ? '.heic' : s.slice(8, 10) === 'qt' ? '.mov' : '.mp4'; return ''; }
 let tD; function derniere(q, nouveau) { const j = new Date().toISOString().slice(0, 10), d = (R.dernier = R.dernier || {}); if (!d[q] || d[q].j !== j) d[q] = { j, n: 0 }; d[q].t = Date.now(); if (nouveau) d[q].n++; clearTimeout(tD); tD = setTimeout(sauverR, 2000); }
 let VERSION = ''; try { VERSION = JSON.parse(fs.readFileSync(path.join(APPLI, 'version.json'), 'utf8')).version; } catch (e) {}
-const maj = new Maj({ dossier: process.env.SP_MAJ || '', adresse: process.env.SP_VERSION || '', version: VERSION, attente: () => Math.max(0, occupes.size ? 60e3 : 60e3 - (Date.now() - dernierMorceau), CALME - suivi.repos()) });
+const maj = new Maj({ dossier: process.env.SP_MAJ || '', adresse: process.env.SP_VERSION || '', version: VERSION, attente: () => Math.max(0, occupes.size || dep.actif === 'rangement' ? 60e3 : 60e3 - (Date.now() - dernierMorceau), CALME - suivi.repos()) });
 
 const CSP = "default-src 'self'; img-src 'self' blob: data: https://tile.openstreetmap.org; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const serveur = http.createServer(async (req, res) => {

@@ -32,6 +32,7 @@ CHANGE=0
 # Une copie de l'iPhone est en cours ? On ne coupe rien : nouvel essai dans un quart d'heure.
 occupe() {
   local P="$MNT/SynchroPhotos/.synchro"
+  [ -z "$(find "$P/depot.jsonl" -mmin -4 2>/dev/null)" ] || return 0   # un .zip de Google est en train d'être rangé
   if [ -f $OPT/serveur/suivi.js ]; then [ -n "$(find "$P/activite.json" -mmin -5 2>/dev/null)" ]
   else [ -n "$(find "$P/reglages.json" -mmin -5 2>/dev/null)" ] || grep -qi "0100007F:$(printf %04X $PORT) [0-9A-F]*:[0-9A-F]* 01 " /proc/net/tcp; fi   # versions sans suivi : une connexion ouverte suffit
 }

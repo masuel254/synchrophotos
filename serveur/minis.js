@@ -12,7 +12,8 @@ class Minis {
     const l = ids.map((id) => this.mag.items.get(id)).filter((i) => i && !i.z && !i.m && !i.vd && (!this.vus.has(i.id) || this.file.includes(i.id))); if (!l.length) return;
     const s = new Set(l.map((i) => i.id)); this.file = [...s, ...this.file.filter((id) => !s.has(id))]; s.forEach((id) => { this.vus.add(id); this.presse.add(id); }); this.tourner();
   }
-  demander(id, vite) { if (vite) this.presse.add(id); if (this.vus.has(id)) { if (vite) { const k = this.file.indexOf(id); if (k > 0) { this.file.splice(k, 1); this.file.unshift(id); } } } else { this.vus.add(id); if (vite) this.file.unshift(id); else this.file.push(id); } this.tourner(); }
+  // « devant » : photo rangée à l'instant, sous les yeux du propriétaire
+  demander(id, vite, devant) { if (vite) this.presse.add(id); if (this.vus.has(id)) { if (vite) { const k = this.file.indexOf(id); if (k > 0) { this.file.splice(k, 1); this.file.unshift(id); } } } else { this.vus.add(id); if (vite || devant) this.file.unshift(id); else this.file.push(id); } this.tourner(); }
   async tourner() {
     if (this.actif) return; this.actif = true;
     while (this.file.length || this.grandes.length) {

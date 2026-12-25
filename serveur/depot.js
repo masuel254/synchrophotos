@@ -34,7 +34,7 @@ class Depot {
   constructor(mag, minis, { reserve, occupe, ecran, imports, calme = 45e3 }) {
     Object.assign(this, { mag, minis, reserve, occupe, ecran, imports, calme }); this.dossier = path.join(mag.racine, 'Depot Google'); fs.mkdirSync(this.dossier, { recursive: true });
     this.journal = path.join(mag.prive, 'depot.jsonl'); this.etatF = path.join(mag.prive, 'depot-etat.json');
-    this.poses = new Map(); this.lots = []; this.zipsFaits = new Map(); this.vus = new Map(); this.refus = new Map(); this.videsApres = new Map(); this.actif = false; this.pause = false; this.encours = null; this.copie = 0; this.message = '';
+    this.poses = new Map(); this.lots = []; this.zipsFaits = new Map(); this.vus = new Map(); this.refus = new Map(); this.videsApres = new Map(); this.actif = false; this.pause = false; this.encours = null; this.copie = 0; this.message = ''; this.recents = []; this.vuA = 0;
     this.etat = { debut: '', finis: {} }; try { Object.assign(this.etat, JSON.parse(fs.readFileSync(this.etatF, 'utf8'))); } catch (e) { /* jamais servi */ }
     let t = ''; try { t = fs.readFileSync(this.journal, 'utf8'); } catch (e) { /* jamais servi */ } t.split('\n').forEach((l) => { try { this.appliquer(JSON.parse(l)); } catch (e) { /* ligne coupée par une panne */ } });
     if (t && !t.endsWith('\n')) fs.appendFileSync(this.journal, '\n');
@@ -76,10 +76,11 @@ class Depot {
     if (this.etat.debut) return this.etat.debut; let a = 0, b = Infinity; for (const i of this.mag.items.values()) { if (i.z || i.dn) continue; if (i.q === 'ancien') a = Math.max(a, i.t); if (i.t < b) b = i.t; } return mois(a || (b < Infinity ? b : Date.now()));
   }
   resume() {
-    const m = {}, der = []; let sansDate = 0;
+    const m = {}, der = []; let sansDate = 0; this.vuA = Date.now();
     for (const id of this.poses.keys()) { const p = this.mag.items.get(id), i = p && this.mag.versions.principale(p); if (!i || i.z || i.x || i.lv) continue; der.push(i.id); if (i.dn) { if (i.t === meta.SANS_DATE) sansDate++; continue; } const k = mois(i.t), e = m[k] = m[k] || [0, i.t, i.t]; e[0]++; if (i.t < e[1]) e[1] = i.t; if (i.t > e[2]) e[2] = i.t; }
+    const vifs = this.actif === 'rangement' ? this.recents.map((x) => this.mag.items.get(x)).filter((i) => i && !i.z && !i.x && !i.vd && !i.lv && i.m === 1).map((i) => i.id) : []; // rangées à l'instant, dès que leur vignette est prête
     let zn = 0, zs = 0; for (const z of this.zips()) if (z.sur) { zn++; zs += z.s; }
-    return { dossier: 'SynchroPhotos/Depot Google', actif: this.actif, pause: this.pause, encours: this.encours, copie: this.copie, message: this.message, refus: [...this.refus].slice(0, 200).map(([p, r]) => ({ p, r: r.r })), zips: { n: zn, s: zs }, lots: this.lots.slice(-12).reverse(), arret: this.arret(), mois: m, sansDate, derniers: [...new Set(der.reverse())].slice(0, 10), debut: this.debut(), finis: Object.keys(this.etat.finis).sort(), libre: this.mag.libre() };
+    return { dossier: 'SynchroPhotos/Depot Google', actif: this.actif, pause: this.pause, encours: this.encours, copie: this.copie, message: this.message, refus: [...this.refus].slice(0, 200).map(([p, r]) => ({ p, r: r.r })), zips: { n: zn, s: zs }, lots: this.lots.slice(-12).reverse(), arret: this.arret(), mois: m, sansDate, derniers: [...new Set([...vifs, ...der.reverse()])].slice(0, 10), debut: this.debut(), finis: Object.keys(this.etat.finis).sort(), libre: this.mag.libre() };
   }
   regler(o) {
     const bon = (x) => /^(19|20)\d\d-(0[1-9]|1[0-2])$/.test(x || '');
@@ -116,13 +117,13 @@ class Depot {
     if (this.actif) return; this.actif = 'lecture';
     this.passer().catch((e) => { this.message = e.code === 'ENOSPC' ? 'Pas assez de place sur la Freebox : le rangement attend.' : 'Rangement interrompu (' + (e.code || e.message) + '). Il reprendra tout seul.'; console.error('Dépôt :', e.message); }).finally(() => { this.actif = false; this.pause = false; this.encours = null; });
   }
-  async souffler() { while (this.occupe()) { this.pause = true; await dors(3000); } this.pause = false; while (this.ecran()) await dors(300); }
+  async souffler() { while (this.occupe()) { this.pause = true; await dors(3000); } this.pause = false; for (let k = 0; k < 10 && this.ecran(); k++) await dors(300); } // les vignettes attendues à l'écran passent devant, sans jamais bloquer le rangement
   async passer() {
     fs.mkdirSync(this.dossier, { recursive: true }); if (this.etat.sansDate !== 'fait') await this.rattraper(); if (this.etat.dates !== 1) await this.estimer(); const l = await this.lister(); this.vider(); if (!l.length) return; this.actif = 'rangement'; this.message = ''; this.encours = { fait: 0, total: l.length, zip: '' };
     const T = { lot: [], albums: new Map(), sales: new Set(), bilans: new Map() }, tiges = new Set(l.filter((o) => !o.z && meta.type(o.p) === 'p').map((o) => tige(o.p)));
     try {
       for (const o of l) {
-        await this.souffler(); const t0 = Date.now(), P = o.p.split('/'), nom = P.pop(), f = path.join(this.dossier, o.p); if (P[0] === RANGES) P.shift();
+        const P = o.p.split('/'), nom = P.pop(), f = path.join(this.dossier, o.p); Object.assign(this.encours, { zip: o.z ? nom : '', nom: o.z ? '' : nom, zf: 0, zt: 0 }); await this.souffler(); const t0 = Date.now(); if (P[0] === RANGES) P.shift();
         try {
           if (o.z) await this.archive(o, f, nom, P, T);
           else { await this.un(T, { nom, taille: o.s, flux: () => fs.createReadStream(f, { highWaterMark: 1 << 18 }), dossiers: P, date: o.m, album: P.length ? nomAlbum(P[0]) : '', lv: meta.type(nom) === 'v' && tiges.has(tige(o.p)), source: { f, o } }); }
@@ -137,7 +138,7 @@ class Depot {
     if (this.mag.libre() < x.taille + this.reserve) throw Object.assign(new Error('plus assez de place'), { code: 'ENOSPC' });
     const tmp = path.join(this.mag.tmp, 'dep-' + process.pid + '-' + crypto.randomBytes(4).toString('hex')), h = crypto.createHash('sha256'); let n = 0, r;
     try {
-      const out = await fsp.open(tmp, 'w'); try { for await (const b of await x.flux()) { h.update(b); await out.write(b); n += b.length; } await out.sync(); } finally { await out.close(); }
+      const out = await fsp.open(tmp, 'w'); try { for await (const b of await x.flux()) { h.update(b); await out.write(b); n += b.length; if (this.encours && x.taille) this.encours.pc = Math.floor(n / x.taille * 100); } await out.sync(); } finally { await out.close(); }
       if (n !== x.taille || (x.source && await creux(tmp, n))) throw Object.assign(new Error('copie incomplète, à reposer'), { clair: 1 });
       r = await this.mag.ranger(tmp, x.nom, { h: h.digest('hex'), q: 'depot', restaurer: true, lv: x.lv, dater: (m) => (m.t || meta.dateNom(x.nom) ? { t: m.t || meta.dateNom(x.nom) } : this.sansDate(m, x, T)) });
     } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
@@ -145,9 +146,9 @@ class Depot {
     if (p.lv && p.q === 'depot' && !live(p)) { delete p.lv; this.mag.ecrire([p]); }
     if (r.nouveau && i.dn && !i.lv) await this.retrouver(i);
     if (!i.dn) T.proche = i.t;
-    if (!i.m) this.minis.demander(i.id); if (x.album && !p.lv) this.classer(T, x.album, i);
+    if (!i.m) this.minis.demander(i.id, false, Date.now() - this.vuA < 15e3); if (x.album && !p.lv) this.classer(T, x.album, i);
     const b = T.bilans.get(x.album) || { n: 0, neuf: 0, sd: 0, lv: 0, ts: [], de: Infinity, au: 0 }; if (!p.lv) { b.n++; if (r.nouveau) b.neuf++; if (!i.dn) { b.de = Math.min(b.de, i.t); b.au = Math.max(b.au, i.t); b.ts.push(i.t); } else b.sd++; } else b.lv++; T.bilans.set(x.album, b);
-    T.lot.push({ i: p.id, source: x.source });
+    T.lot.push({ i: p.id, source: x.source }); if (!p.lv) { this.recents = [i.id, ...this.recents.filter((y) => y !== i.id)].slice(0, 80); }
   }
   sansDate(m, x, T) { 
     // La date d'un fichier téléchargé est celle du téléchargement : elle ne compte que si elle est ancienne. Le nom d'un .zip porte lui aussi la date du jour.
@@ -159,13 +160,15 @@ class Depot {
     tout.forEach((e) => { e.nom = nfc(e.nom); });
     if (tout.some((e) => /^takeout\//i.test(e.nom))) { const c = path.join(this.imports, nom); if (fs.existsSync(c)) throw Object.assign(new Error('export Google déjà présent dans « Import Google »'), { clair: 1 }); fs.renameSync(f, c); this.message = nom + ' est un export complet de Google : il est passé dans « Import Google ». Lance l\'import depuis sa page.'; return; }
     const med = tout.filter((e) => { const b = path.posix.basename(e.nom); return meta.type(b) && !b.startsWith('._') && e.us; }); if (!med.length) throw Object.assign(new Error('.zip sans photo ni vidéo'), { clair: 1 });
-    const tiges = new Set(med.filter((e) => meta.type(e.nom) === 'p').map((e) => tige(e.nom))), noms = new Set(med.map((e) => tige(path.posix.basename(e.nom)))), az = albumZip(nom, noms); let rates = 0; this.solder(T); this.bilan(T); T.proche = 0; const n = nom.replace(/\.zip$/i, ''), autres = tout.filter((e) => e.us && !med.includes(e) && !/\.(json|txt|html?)$/i.test(e.nom) && !IGNORE.test(path.posix.basename(e.nom))); Object.assign(this.encours, { zip: nom, zf: 0, zt: med.length });
-    for (const e of med) {
-      await this.souffler(); const t0 = Date.now(), D = e.nom.split('/'), b = D.pop(), a = (P.length && nomAlbum(P[0])) || (D.length && nomAlbum(D[D.length - 1])) || az;
+    const tiges = new Set(med.filter((e) => meta.type(e.nom) === 'p').map((e) => tige(e.nom))), noms = new Set(med.map((e) => tige(path.posix.basename(e.nom)))), az = albumZip(nom, noms); let rates = 0; this.solder(T); this.bilan(T); T.proche = 0; const cz = cleZip(nom, { size: o.s, mtimeMs: o.m }), av = this.etat.enZip; let k0 = 0; // coupé au milieu (mise à jour, panne) : on reprend là où il en était
+    if (av && av.cz === cz && av.k < med.length) { k0 = av.k; rates = av.rates || 0; T.proche = av.proche || 0; T.bilans = new Map(av.bilans.map(([a, b]) => [a, Object.assign(b, { de: b.de || Infinity })])); }
+    const n = nom.replace(/\.zip$/i, ''), autres = tout.filter((e) => e.us && !med.includes(e) && !/\.(json|txt|html?)$/i.test(e.nom) && !IGNORE.test(path.posix.basename(e.nom))); Object.assign(this.encours, { zip: nom, zf: k0, zt: med.length }); const marquer = () => { this.solder(T); this.etat.enZip = { cz, k: this.encours.zf, rates, proche: T.proche, bilans: [...T.bilans].map(([a, b]) => [a, Object.assign({}, b, { de: b.de === Infinity ? 0 : b.de })]) }; this.sauver(); };
+    for (const e of med.slice(k0)) {
+      this.encours.nom = path.posix.basename(e.nom); this.encours.pc = 0; await this.souffler(); const t0 = Date.now(), D = e.nom.split('/'), b = D.pop(), a = (P.length && nomAlbum(P[0])) || (D.length && nomAlbum(D[D.length - 1])) || az;
       try { await this.un(T, { nom: b, taille: e.us, flux: () => zip.ouvrir(f, e), dossiers: [...P, nom.replace(/\.zip$/i, ''), ...D], date: Date.now(), album: a, lv: meta.type(b) === 'v' && tiges.has(tige(e.nom)) }); } catch (x) { if (GRAVES.includes(x.code)) throw x; rates++; console.error('Dépôt : un fichier du .zip non rangé,', x.message); }
-      this.encours.zf++; if (T.lot.length >= 20) this.solder(T); await dors(Math.min(2000, 10 + (Date.now() - t0) * 0.3));
+      this.encours.zf++; if (T.lot.length >= 20) marquer(); await dors(Math.min(2000, 10 + (Date.now() - t0) * 0.3));
     }
-    this.solder(T); this.encours.zip = ''; const neuf = [...T.bilans.values()].reduce((s, b) => s + b.neuf, 0); this.bilan(T, n); if (rates) throw Object.assign(new Error(rates + ' sur ' + med.length + ' non rangés, .zip à télécharger de nouveau'), { clair: 1 });
+    this.solder(T); delete this.etat.enZip; this.sauver(); const neuf = [...T.bilans.values()].reduce((s, b) => s + b.neuf, 0); this.bilan(T, n); if (rates) throw Object.assign(new Error(rates + ' sur ' + med.length + ' non rangés, .zip à télécharger de nouveau'), { clair: 1 });
     const d = path.join(this.dossier, RANGES), ici = path.dirname(f) === d; fs.mkdirSync(d, { recursive: true }); let c = path.join(d, nom); for (let k = 2; !ici && fs.existsSync(c); k++) c = path.join(d, nom.replace(/\.zip$/i, '') + ' (' + k + ').zip'); if (!ici) { fs.renameSync(f, c); this.apres(P); }
     this.noter([{ zip: cleZip(path.basename(c), fs.statSync(c)), n: med.length, neuf, ig: autres.length || undefined }]);
     if (autres.length) this.refus.set(o.p, { r: autres.length + (autres.length > 1 ? ' fichiers non repris' : ' fichier non repris') + ' dans ce .zip (' + [...new Set(autres.map((e) => path.extname(e.nom).toLowerCase() || 'sans type'))].slice(0, 5).join(', ') + '). Le .zip est gardé' });
