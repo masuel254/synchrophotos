@@ -49,7 +49,7 @@
     // d'abord les plus sûrs ; les suivants évitent les photos déjà prises par un autre album
     const reste = out.filter((o) => !o.etat); while (reste.length) { // le mois du nom peut être faux d'un mois, et deux albums ne reçoivent jamais les mêmes photos
       for (const o of reste) if (!o.p || o.perime) { o.p = meilleur(o, photos, prises); o.perime = false; }
-      reste.sort((a, b) => b.p.sur - a.p.sur || a.p.cout - b.p.cout); const o = reste.shift(); if (o.p.cout >= SEUIL) { o.etat = 'attente'; continue; } o.etat = o.p.sur ? 'sur' : 'verifier'; Object.assign(o, { i: o.p.i, j: o.p.j });
+      reste.sort((a, b) => b.p.sur - a.p.sur || a.p.cout - b.p.cout); const o = reste.shift(); if (o.p.cout >= SEUIL) { o.etat = 'attente'; continue; } o.etat = o.p.sur ? 'sur' : 'verifier'; Object.assign(o, { i: o.p.i, j: o.p.j, cause: o.p.cause, autre: o.p.autre });
       const [d, f] = bornes(o); for (let k = d; k < f; k++) prises.add(k); for (const q of reste) if (q.p && q.M.length && q.M[0][0] < f && q.M[q.M.length - 1][1] > d) q.perime = true;
     }
     return out.map((o) => { delete o.poids; delete o.perime; delete o.p; return o; });
@@ -80,14 +80,19 @@
       const vrai = sit ? s(2) / sit : 0, tout = tot[2] ? s(2) / tot[2] : 0; let preuve = false;
       if (o.lieu) { c += 3 * (1 - vrai) + 1.5 * (1 - tout); preuve = vrai >= 0.8 && tout >= 0.9 && sit >= n * 0.3; } else if (sit) c += 2 * Math.min(s(3), sit - s(3)) / sit;
       if (F) { let ok = false; for (let k = M[i][0]; k < M[j][1] && !ok; k++) ok = photos[k].t >= F[0] && photos[k].t < F[1]; if (!ok) c += 3; preuve = preuve || (ok && bord >= 8 * H && fin(j) - debut(i) < 4 * J); }
+      { let v = 0; for (let k = i; k < j; k++) v = Math.max(v, debut(k + 1) - fin(k)); if (v > 2 * J) c += 0.3 * Math.min(2, v / (2 * J)); } // jours sans photo au milieu : on n'étire pas l'album pour arriver au bon nombre
       if (o.court && fin(j) - debut(i) > 3 * J) c += 1.5; // un événement ne dure pas des semaines
       if (o.fin) { let we = 0; for (let k = M[i][0]; k < M[j][1]; k++) if ([0, 5, 6].includes(new Date(photos[k].t).getUTCDay())) we++; c += 0.8 * (1 - we / n); }
-      if (!o.lieu && !F) preuve = bord >= 36 * H && n >= 8;
-      L.push({ i, j, n, cout: c, preuve: preuve && mois >= 0.5, juste: !!x.n && Math.abs(n - x.n) <= Math.max(2, x.n * 0.05), libre: P[j + 1] === P[i] });
+      if (!o.lieu && !F) preuve = bord >= 12 * H && x.n >= 20 && mois >= 0.8;
+      L.push({ i, j, n, cout: c, mois, bord, preuve: o.lieu ? vrai >= 0.8 && tout >= 0.8 && sit >= n * 0.3 : preuve, libre: P[j + 1] === P[i] });
     }
     L.sort((a, b) => a.cout - b.cout); const p = L[0]; if (!p) return { i: 0, j: M.length - 1, cout: 99, sur: 0 };
     const autre = L.find((q) => { const c = Math.max(0, W[Math.min(p.j, q.j) + 1][0] - W[Math.max(p.i, q.i)][0]); return q !== p && c / (p.n + q.n - c) < 0.5; });
-    return { ...p, sur: p.preuve && p.juste && p.libre && p.cout < 1 && (!autre || autre.cout - p.cout > 0.6) ? 1 : 0 };
+    // Contrôle à la place du propriétaire. Seuils réglés sur des photothèques inventées : environ 19 albums retenus sur 20 y montraient le bon moment.
+    // Il doit y avoir assez de photos (10 % de moins au plus), pas trop, un seul moment possible, et un lieu, une fête ou un moment bien à part.
+    const seul = !autre || autre.cout - p.cout > (F && !o.lieu ? 0.8 : 1.2), trop = o.lieu || F ? 0.2 : 0.15;
+    const cause = p.mois < 0.5 ? 'mois' : !x.n ? 'nombre' : p.n < x.n - Math.max(2, x.n * 0.1) ? 'moins' : p.n > x.n + Math.max(2, x.n * trop) ? 'plus' : !seul ? 'autre' : !p.libre ? 'pris' : !p.preuve ? (o.lieu ? 'lieu' : 'bord') : '';
+    return { ...p, cause, sur: cause ? 0 : 1, autre: seul || !autre ? null : [autre.i, autre.j] };
   }
   dehors.refaire = { barres, lire, proposer, tailler, bornes, cle };
 })(typeof module === 'object' && module.exports ? module.exports : window);
