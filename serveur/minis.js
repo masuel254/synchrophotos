@@ -34,6 +34,20 @@ class Minis {
     })().finally(() => this.enG.delete(i.id)));
     return this.enG.get(i.id);
   }
+  // Photo pivotée par le propriétaire (« ro » : 90, 180 ou 270 degrés vers la droite). Les fichiers de départ ne changent pas : l'image tournée est une copie, faite à la première demande.
+  // « base » : la miniature à tourner ; sans elle, l'original en entier, pour le partage
+  async pivotee(i, base, ro) {
+    const f = base ? base.replace(/\.jpg$/, '-' + ro + '.jpg') : this.mag.miniature(i.id, 'o-' + ro), src = base || this.mag.chemin(i);
+    try { if (plein(f) && fs.statSync(f).mtimeMs >= fs.statSync(src).mtimeMs) return f; } catch (e) { return null; }
+    if (!this.enP) this.enP = new Map(); if (!this.enP.has(f)) this.enP.set(f, (async () => {
+      const t = path.join(this.mag.tmp, 'pivot-' + path.basename(f)), d = t.replace(/\.jpg$/, '-d.jpg');
+      try {
+        if (!base && !await image.reduire(src, d, 6000, '6000x6000>', '[Q=95]')) return null; const de = base || d;
+        const ok = (await lancer('vips', ['rot', de, t + '[Q=' + (base ? 85 : 93) + ']', 'd' + ro]) && plein(t)) || (await lancer('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', de, '-vf', { 90: 'transpose=1', 180: 'hflip,vflip', 270: 'transpose=2' }[ro], '-q:v', '3', t]) && plein(t));
+        if (!ok || i.z) return null; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.renameSync(t, f); return f;
+      } finally { [t, d].forEach((x) => fs.rmSync(x, { force: true })); }
+    })().finally(() => this.enP.delete(f))); return this.enP.get(f);
+  }
   async faire(i) {
     const src = this.mag.chemin(i), S = this.mag.miniature(i.id, 's'), M = this.mag.miniature(i.id, 'm'), tmp = path.join(this.mag.tmp, 'mini-' + i.id + '.jpg');
     fs.mkdirSync(path.dirname(S), { recursive: true });

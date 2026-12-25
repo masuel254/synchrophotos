@@ -93,7 +93,7 @@ async function ecrireFlux(req, f, pos, max, mes) {
   try { try { for await (const b of req) { if (n + b.length > max) throw new Refus(413, 'fichier plus gros que prévu'); l.push(b); n += b.length; if (n - q >= 1 << 20) await vider(); } } finally { await vider(); } } finally { const t = Date.now(); await fh.sync().catch(() => {}); await fh.close(); disque += Date.now() - t; }
   if (mes) { mes.h = h.digest('hex'); mes.disque = disque; } return n;
 }
-const vue = (i) => (i.z || i.vd ? { id: i.id, z: 1, r: i.r } : { id: i.id, n: i.n, k: i.k, s: i.s, t: i.t, d: i.d, la: i.la, lo: i.lo, v: i.v, c: i.c, f: i.f, x: i.x, m: i.m, dn: i.dn, ds: i.ds, lv: i.lv, ap: i.ap, vs: mag.versions.autres(i).map((x) => x.s), r: i.r });
+const vue = (i) => (i.z || i.vd ? { id: i.id, z: 1, r: i.r } : { id: i.id, n: i.n, k: i.k, s: i.s, t: i.t, d: i.d, la: i.la, lo: i.lo, v: i.v, c: i.c, f: i.f, x: i.x, m: i.m, ro: i.ro, dn: i.dn, ds: i.ds, lv: i.lv, ap: i.ap, vs: mag.versions.autres(i).map((x) => x.s), r: i.r });
 const vueA = (a) => (a.z ? { id: a.id, z: 1, r: a.r } : { id: a.id, nom: a.nom, ids: a.ids, c: a.couv, r: a.r });
 // date envoyée par le raccourci : ISO 8601, ou telle que l'iPhone l'écrit en français (« 22 déc. 2026 à 18:04 », « 22/12/2026 18:04:30 »)
 const MOIS = ['janv', 'fév', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'];
@@ -188,9 +188,9 @@ async function api(req, res, u, p) {
     if (!jpg(a) || !jpg(g)) throw new Refus(400, 'miniature illisible'); if (i.m !== 1) { fs.mkdirSync(path.dirname(mag.miniature(i.id, 's')), { recursive: true }); fs.writeFileSync(mag.miniature(i.id, 's'), a); fs.writeFileSync(mag.miniature(i.id, 'm'), g); i.m = 1; mag.ecrire([i]); } return oui();
   }
   if (p === 'photos' && M === 'POST') {
-    const o = await lireJson(req), l = (Array.isArray(o.ids) ? o.ids : []).slice(0, 5000).map((x) => mag.items.get(String(x))).filter((i) => i && !i.z && !i.vd), faits = [], F = { favori: (i) => { i.f = 1; }, nonfavori: (i) => { delete i.f; }, corbeille: (i) => mag.jeter(i), restaurer: (i) => mag.sortir(i), effacer: (i) => mag.effacer(i), separer: (i) => { faits.push(...mag.versions.separer(i)); }, lieu: (i) => mag.lieu(i, +o.la, +o.lo), date: (i) => { i.t = +o.t; delete i.dn; }, decaler: (i) => { if (!i.es) i.es = { t: i.t, p: 'deplacee' }; i.t = i.t === require('./meta').SANS_DATE ? +o.t : i.t + +o.d; delete i.dn; } }[o.action];
-    if (!Object.hasOwn({ favori: 1, nonfavori: 1, corbeille: 1, restaurer: 1, effacer: 1, separer: 1, lieu: 1, date: 1, decaler: 1 }, o.action)) throw new Refus(400, 'action inconnue');
-    if (o.action === 'lieu' && !(Math.abs(o.la) <= 90 && Math.abs(o.lo) <= 180)) throw new Refus(400, 'position incorrecte'); if (o.action === 'decaler' && (!Number.isFinite(+o.d) || !Number.isFinite(+o.t) || Math.abs(+o.d) > 2e5 * 864e5)) throw new Refus(400, 'date incorrecte'); if (o.action === 'date' && !Number.isFinite(+o.t)) throw new Refus(400, 'date incorrecte');
+    const o = await lireJson(req), l = (Array.isArray(o.ids) ? o.ids : []).slice(0, 5000).map((x) => mag.items.get(String(x))).filter((i) => i && !i.z && !i.vd), faits = [], F = { favori: (i) => { i.f = 1; }, nonfavori: (i) => { delete i.f; }, corbeille: (i) => mag.jeter(i), restaurer: (i) => mag.sortir(i), effacer: (i) => mag.effacer(i), separer: (i) => { faits.push(...mag.versions.separer(i)); }, lieu: (i) => mag.lieu(i, +o.la, +o.lo), date: (i) => { i.t = +o.t; delete i.dn; }, pivoter: (i) => { if (i.k !== 'p') return; i.ro = ((i.ro || 0) + +o.d) % 360; if (!i.ro) delete i.ro; }, decaler: (i) => { if (!i.es) i.es = { t: i.t, p: 'deplacee' }; i.t = i.t === require('./meta').SANS_DATE ? +o.t : i.t + +o.d; delete i.dn; } }[o.action];
+    if (!Object.hasOwn({ favori: 1, nonfavori: 1, corbeille: 1, restaurer: 1, effacer: 1, separer: 1, lieu: 1, date: 1, decaler: 1, pivoter: 1 }, o.action)) throw new Refus(400, 'action inconnue');
+    if (o.action === 'lieu' && !(Math.abs(o.la) <= 90 && Math.abs(o.lo) <= 180)) throw new Refus(400, 'position incorrecte'); if (o.action === 'decaler' && (!Number.isFinite(+o.d) || !Number.isFinite(+o.t) || Math.abs(+o.d) > 2e5 * 864e5)) throw new Refus(400, 'date incorrecte'); if (o.action === 'pivoter' && ![90, 180, 270].includes(+o.d)) throw new Refus(400, 'sens incorrect'); if (o.action === 'date' && !Number.isFinite(+o.t)) throw new Refus(400, 'date incorrecte');
     let err = null; if (['corbeille', 'restaurer', 'effacer'].includes(o.action)) l.push(...l.flatMap((i) => mag.versions.autres(i))); // les autres versions suivent la photo affichée
     for (const i of l) { try { F(i); faits.push(i); } catch (e) { err = e; } } mag.ecrire(faits); if (o.action === 'separer') faits.forEach((i) => { if (!i.m) minis.demander(i.id); }); if (err) throw err; return oui({ nombre: faits.length });
   }
@@ -235,6 +235,7 @@ let VERSION = ''; try { VERSION = JSON.parse(fs.readFileSync(path.join(APPLI, 'v
 const maj = new Maj({ dossier: process.env.SP_MAJ || '', adresse: process.env.SP_VERSION || '', version: VERSION, attente: () => Math.max(0, occupes.size || dep.actif === 'rangement' ? 60e3 : 60e3 - (Date.now() - dernierMorceau), CALME - suivi.repos()) });
 
 const CSP = "default-src 'self'; img-src 'self' blob: data: https://tile.openstreetmap.org; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const tour = (u, i) => { const r = +u.searchParams.get('ro'); return i.k === 'p' && [90, 180, 270].includes(r) ? r : 0; }; // le sens est dans l'adresse : l'iPhone garde chaque image sans risque de confusion
 const serveur = http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://x'); let p = u.pathname;
@@ -246,16 +247,17 @@ const serveur = http.createServer(async (req, res) => {
     let m;
     if ((m = /^m\/([0-9a-f]{20}-[0-9]{1,3})\/v$/.exec(p))) { // un visage
       if (!peutVoir(req, u)) throw new Refus(401, 'connexion nécessaire'); const i = mag.items.get(m[1].slice(0, 20)); if (!i || i.z) throw new Refus(404, 'inconnue');
-      const f = await pers.decoupe(m[1], (f2) => res.on('close', f2)); if (res.destroyed) return; if (!f) throw new Refus(404, 'pas encore prête'); return fichier(req, res, f, await fsp.stat(f), { 'Cache-Control': 'private, max-age=31536000, immutable' });
+      let f = await pers.decoupe(m[1], (f2) => res.on('close', f2)); if (f && tour(u, i)) f = await minis.pivotee(i, f, tour(u, i)); if (res.destroyed) return; if (!f) throw new Refus(404, 'pas encore prête'); return fichier(req, res, f, await fsp.stat(f), { 'Cache-Control': 'private, max-age=31536000, immutable' });
     }
     if ((m = /^m\/([0-9a-f]{20})\/(s|m)$/.exec(p)) || (m = /^o\/([0-9a-f]{20})$/.exec(p))) {
       if (!peutVoir(req, u)) throw new Refus(401, 'connexion nécessaire'); const i = mag.items.get(m[1]); if (!i || i.z) throw new Refus(404, 'inconnue');
       if (m[2] === 'm' && i.mp) await minis.grande(i).catch((e) => console.error('Miniature impossible :', i.id, e.message)); 
       const debut = Date.now(); if (m[2] === 's') { lecture.t = debut; res.on('finish', () => { const d = Date.now() - debut; lecture.n = Math.min(lecture.n + 1, 100); lecture.ms += (d - lecture.ms) / lecture.n; }); }
-      const v = m[2] === 's' && i.m === 1 ? await paquet.lire(i.id) : null; if (v) { res.writeHead(200, Object.assign({ 'Content-Type': 'image/jpeg', 'Content-Length': v.length, 'Cache-Control': 'private, max-age=31536000, immutable' }, SUR)); return res.end(req.method === 'HEAD' ? undefined : v); }
+      const ro = tour(u, i), v = m[2] === 's' && i.m === 1 && !ro ? await paquet.lire(i.id) : null; if (v) { res.writeHead(200, Object.assign({ 'Content-Type': 'image/jpeg', 'Content-Length': v.length, 'Cache-Control': 'private, max-age=31536000, immutable' }, SUR)); return res.end(req.method === 'HEAD' ? undefined : v); }
       if (m[2] === 'm' && !entieres.has(i.id)) { entieres.add(i.id); if (i.m === 1 && !await finie(mag.miniature(i.id, 'm'))) { if (/\.jpe?g$/i.test(i.p)) { i.mp = 1; await minis.grande(i).catch(() => {}); } else { i.m = 0; minis.demander(i.id, true); throw new Refus(404, 'pas encore prête'); } } }
-      const f = m[2] ? mag.miniature(i.id, m[2]) : mag.chemin(i); let st; try { st = await fsp.stat(f); } catch (e) { if (m[2] && i.m === 1 && e.code === 'ENOENT') { i.m = 0; delete i.mp; } if (m[2]) minis.demander(i.id, true); throw new Refus(404, 'pas encore prête'); }
-      const h = { 'Cache-Control': 'private, max-age=31536000, immutable' }; if (!m[2]) { h['Content-Security-Policy'] = "sandbox; default-src 'none'"; if (u.searchParams.has('dl')) h['Content-Disposition'] = "attachment; filename*=UTF-8''" + encodeURIComponent(i.n); }
+      let f = m[2] ? mag.miniature(i.id, m[2]) : mag.chemin(i), st; try { st = await fsp.stat(f); } catch (e) { if (m[2] && i.m === 1 && e.code === 'ENOENT') { i.m = 0; delete i.mp; } if (m[2]) minis.demander(i.id, true); throw new Refus(404, 'pas encore prête'); }
+      if (ro) { f = await minis.pivotee(i, m[2] ? f : null, ro); if (!f) throw new Refus(404, 'pas encore prête'); st = await fsp.stat(f); if (res.destroyed) return; }
+      const h = { 'Cache-Control': 'private, max-age=31536000, immutable' }; if (!m[2]) { h['Content-Security-Policy'] = "sandbox; default-src 'none'"; if (u.searchParams.has('dl')) h['Content-Disposition'] = "attachment; filename*=UTF-8''" + encodeURIComponent(ro ? i.n.replace(/\.[^.]*$/, '') + '.jpg' : i.n); }
       return fichier(req, res, f, st, h);
     }
     if (!/^[A-Za-z0-9._-]*$/.test(p)) throw new Refus(404, 'inconnu');

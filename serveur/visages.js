@@ -86,9 +86,11 @@ const dors = (ms) => new Promise((r) => setTimeout(r, ms));
 const aVoir = (o) => o.k === 'p' && !o.z && !o.x && !o.vd && !/\.(png|gif)$/i.test(o.n);
 // toutes les photos à regarder, la plus récente d'abord (celles de la veille passent donc avant la suite des anciennes)
 function choisir(catalogue) {
-  const m = new Map(); for (const l of lisible(catalogue).split('\n')) { if (!l) continue; let o; try { o = JSON.parse(l); } catch (e) { continue; } if (o.id) { if (o.m === 1 && aVoir(o)) m.set(o.id, o.t); else m.delete(o.id); } }
-  return [...m].sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+  const m = new Map(); for (const l of lisible(catalogue).split('\n')) { if (!l) continue; let o; try { o = JSON.parse(l); } catch (e) { continue; } if (o.id) { if (o.m === 1 && aVoir(o)) m.set(o.id, [o.t, o.ro ? o.id + '/' + o.ro : o.id]); else m.delete(o.id); } }
+  return [...m.values()].sort((a, b) => b[0] - a[0]).map((x) => x[1]); // photo pivotée : « id/90 », à regarder de nouveau dans le bon sens
 }
+// cadre trouvé dans l'image pivotée, ramené à l'image d'origine (x, y, largeur, hauteur, de 0 à 1)
+const redresse = ([x, y, w, h], ro) => (ro === 90 ? [y, 1 - x - w, h, w] : ro === 180 ? [1 - x - w, 1 - y - h, w, h] : ro === 270 ? [1 - y - h, x, h, w] : [x, y, w, h]).map((q) => +q.toFixed(4));
 // Le propriétaire a touché « Arrêter » dans l'appli, ou « Reprendre » (l'heure compte : elle annule un abandon)
 const consigne = (dos) => { try { return JSON.parse(fs.readFileSync(path.join(dos, 'consigne.json'), 'utf8')); } catch (e) { return {}; } };
 
@@ -105,11 +107,11 @@ async function analyser({ racine, moteur, duree = 4.75 * 3600e3, pause = 30000, 
   const c0 = consigne(dos); if (c0.arret) return e; if (c0.t > (e.repris || 0)) Object.assign(e, { soucis: 0, apres: 0, repris: c0.t }); if (occupe() || e.apres > Date.now()) return e; rythme(e);
   if (e.soucis >= ESSAIS) { sauver({ etat: 'abandon', raison: e.raison || 'Interrompu ' + ESSAIS + ' fois de suite.' }); return e; } // coupé à chaque fois, par exemple par la limite de mémoire
   const vus = new Set(); let rates = 0, visages = 0, avec = 0;
-  for (const l of lisible(res).split('\n')) { const m = /^\{"id":"([^"]+)"/.exec(l); if (!m || !l.endsWith('}') || vus.has(m[1])) continue; vus.add(m[1]); if (l.includes('"rate":1')) rates++; const n = l.split('"b":').length - 1; visages += n; if (n) avec++; }
+  for (const l of lisible(res).split('\n')) { const m = /^\{"id":"([^"]+)"(?:,"ro":(\d+))?/.exec(l), q = m && (m[2] ? m[1] + '/' + m[2] : m[1]); if (!m || !l.endsWith('}') || vus.has(q)) continue; vus.add(q); if (l.includes('"rate":1')) rates++; const n = l.split('"b":').length - 1; visages += n; if (n) avec++; }
   const toutes = choisir(path.join(prive, 'catalogue.jsonl')), ids = toutes.filter((id) => !vus.has(id)); let faits = toutes.length - ids.length;
   const bilan = () => ({ total: toutes.length, faits, rates, visages, avec, memoire: Math.max(e.memoire || 0, memoire()) });
   if (!ids.length) { sauver(Object.assign({ etat: 'fini', raison: '', fin: Date.now(), pause: false, soucis: 0, apres: 0 }, bilan())); return e; }
-  const image = (id) => path.join(mini, id.slice(0, 2), id + '-m.jpg'), cale = () => { sauver(Object.assign({ etat: 'attente', raison: '', pause: false, soucis: 0, apres: 0 }, bilan())); return e; };
+  const image = (id) => path.join(mini, id.slice(0, 2), id.split('/')[0] + '-m.jpg'), cale = () => { sauver(Object.assign({ etat: 'attente', raison: '', pause: false, soucis: 0, apres: 0 }, bilan())); return e; };
   if (!ids.some((id) => fs.existsSync(image(id)))) return cale(); // leurs images d'écran ne sont pas encore faites
   const libre = dispo(); sauver(Object.assign({ etat: 'marche', raison: '', apres: Date.now() + DELAI, nuits: (e.nuits || 0) + 1, soucis: (e.soucis || 0) + 1, libreDepart: libre, libreMin: libre }, bilan()));
   process.once('SIGTERM', () => { e.apres = 0; e.soucis = Math.max(0, e.soucis - 1); arreter('Interrompu.'); process.exit(0); });
@@ -126,13 +128,14 @@ async function analyser({ racine, moteur, duree = 4.75 * 3600e3, pause = 30000, 
     if (trop()) return cale(); // assez pour cette fois
     if ((r = garde())) return arreter(r);
     const f = image(id); if (!fs.existsSync(f)) continue; // son image d'écran n'est pas encore faite : une autre fois
-    const t = Date.now(), u = processeur(); let o; try { o = { id, f: (await c.visages(f)).map((g) => Object.assign(g, { v: coder(g.v) })) }; } catch (x) { o = { id, f: [], rate: 1 }; rates++; }
+    const t = Date.now(), u = processeur(); const [nu, r0] = id.split('/'), ro = +r0 || undefined, d = ro && path.join(os.tmpdir(), 'visage-' + process.pid + '-d.jpg'); let o;
+    try { if (ro) await new Promise((ok, ko) => execFile('vips', ['rot', f, d + '[Q=90]', 'd' + ro], { timeout: 120000 }, (x) => (x ? ko(new Error('image illisible')) : ok()))); o = { id: nu, ro, f: (await c.visages(d || f)).map((g) => Object.assign(g, { b: redresse(g.b, ro), v: coder(g.v) })) }; } catch (x) { o = { id: nu, ro, f: [], rate: 1 }; rates++; } finally { if (d) fs.rmSync(d, { force: true }); }
     fs.appendFileSync(res, JSON.stringify(o) + '\n'); faits++; visages += o.f.length; if (o.f.length) avec++; const p = 1 / Math.min(200, ++n + (e.ms ? 20 : 0)); if (!o.rate) { e.ms = Math.round((e.ms || 0) * (1 - p) + (Date.now() - t) * p); e.cpu = Math.round((e.cpu || 0) * (1 - p) + (processeur() - u) * p); }
     if (Date.now() - note > pause / 6) { note = Date.now(); sauver(Object.assign({ pause: false, soucis: n >= 50 ? 0 : e.soucis, apres: n >= 50 ? 0 : e.apres }, bilan())); }
   }
   sauver(Object.assign({ etat: faits >= toutes.length ? 'fini' : 'attente', fin: Date.now(), pause: false, soucis: 0, apres: 0 }, bilan())); return e;
 }
-module.exports = { QUOTA, rythme, Chercheur, choisir, aVoir, analyser, redresser, trier, lirePpm };
+module.exports = { redresse, QUOTA, rythme, Chercheur, choisir, aVoir, analyser, redresser, trier, lirePpm };
 
 if (require.main === module) {
   const racine = process.env.SP_DOSSIER; if (!racine || !fs.existsSync(path.join(racine, '.synchro', 'disque'))) { console.error('Disque de la Freebox absent.'); process.exit(0); }

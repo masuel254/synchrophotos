@@ -19,7 +19,7 @@ function taille(f) {
 class Personnes {
   constructor(mag, minis, { occupe = () => false } = {}) {
     Object.assign(this, { mag, minis, occupe }); this.dos = path.join(mag.prive, 'visages'); this.res = path.join(this.dos, 'essai.jsonl'); this.f = path.join(this.dos, 'personnes.json');
-    this.lu = 0; this.photos = new Map(); this.V = new Int8Array(DIM * 256); this.n = 0; this.w = []; this.g = []; this.p = []; this.groupes = new Map(); this.suite = 1; this.range = {}; this.non = {}; this.actif = false; this.neufs = 0; this.rev = 0; this.file = new Map(); this.avance = []; this.rates = new Set();
+    this.lu = 0; this.lues = new Set(); this.photos = new Map(); this.V = new Int8Array(DIM * 256); this.n = 0; this.w = []; this.g = []; this.p = []; this.groupes = new Map(); this.suite = 1; this.range = {}; this.non = {}; this.actif = false; this.neufs = 0; this.rev = 0; this.file = new Map(); this.avance = []; this.rates = new Set();
     try { const o = JSON.parse(fs.readFileSync(this.f, 'utf8')); this.suite = o.suite; this.range = o.range; this.non = o.non || {}; for (const g of o.groupes) this.groupes.set(g.id, Object.assign(g, { l: [], s: new Float64Array(DIM) })); }
     catch (e) { if (e.code !== 'ENOENT') { console.error('Personnes illisibles, mises de côté :', e.message); try { fs.renameSync(this.f, this.f + '.' + Date.now()); } catch (x) { /* disque absent */ } } this.groupes.clear(); this.range = {}; this.non = {}; this.suite = 1; }
   }
@@ -39,11 +39,16 @@ class Personnes {
       const b = Buffer.alloc(1 << 20);
       for (;;) {
         const { bytesRead } = await fh.read(b, 0, b.length, this.lu), fin = b.subarray(0, bytesRead).lastIndexOf(10); if (fin < 0) break;
-        for (const l of b.toString('utf8', 0, fin).split('\n')) { let o; try { o = JSON.parse(l); } catch (e) { continue; } if (o && o.id && Array.isArray(o.f) && !this.photos.has(o.id)) { this.photos.set(o.id, []); for (let k = 0; k < o.f.length; k++) n += this.ajouter(o.id, k, o.f[k]); } }
+        for (const l of b.toString('utf8', 0, fin).split('\n')) { let o; try { o = JSON.parse(l); } catch (e) { continue; } if (o && o.id && Array.isArray(o.f)) n += this.recevoir(o); }
         this.lu += fin + 1; await respire();
       }
     } finally { await fh.close(); }
     return n;
+  }
+  recevoir(o) { // une photo pivotée est regardée une seconde fois : seuls les visages pas encore vus s'ajoutent, avec des numéros à part
+    const q = o.id + (o.ro ? '/' + o.ro : ''); if (this.lues.has(q)) return 0; this.lues.add(q); if (!this.photos.has(o.id)) this.photos.set(o.id, []);
+    const deja = this.photos.get(o.id).slice(), base = (o.ro || 0) / 90 * 100, milieu = (b) => [b[0] + b[2] / 2, b[1] + b[3] / 2], dedans = ([x, y], b) => x > b[0] && x < b[0] + b[2] && y > b[1] && y < b[1] + b[3]; let n = 0;
+    for (let k = 0; k < o.f.length && k < 100; k++) if (!deja.some((x) => dedans(milieu(o.f[k].b), this.w[x].b))) n += this.ajouter(o.id, base + k, o.f[k]); return n;
   }
   ajouter(id, rang, f) {
     if (!(f.c >= NET)) return 0; const v = decoder(f.v); if (v.length !== DIM) return 0;

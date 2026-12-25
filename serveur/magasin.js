@@ -129,8 +129,8 @@ class Magasin {
   }
   effacer(i) { // seulement depuis la corbeille ; on garde le nom et la date pour ne pas la renvoyer la nuit suivante
     if (!i.x || i.z) return;
-    fs.rmSync(this.chemin(i), { force: true }); ['s', 'm'].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true }));
-    if (this.paquet) this.paquet.oublier(i.id); i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp'].forEach((k) => delete i[k]);
+    fs.rmSync(this.chemin(i), { force: true }); ['s', 'm', ...[90, 180, 270].flatMap((r) => ['s-' + r, 'm-' + r, 'o-' + r])].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true }));
+    if (this.paquet) this.paquet.oublier(i.id); i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp', 'ro'].forEach((k) => delete i[k]);
   }
   datesAlbums() { const l = [...this.albums.values()].filter((a) => !a.z && barres(a.nom) !== a.nom); l.forEach((a) => { a.nom = barres(a.nom); }); this.ecrire(l); return l.length; }
   albumNomme(nom) { const k = nu(nom); if (k.length < 3) return null; for (const a of this.albums.values()) if (!a.z && nu(a.nom) === k) return a; return null; }

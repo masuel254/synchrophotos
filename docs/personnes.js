@@ -7,7 +7,7 @@ const PE = {
   async charger() { const r = await api('GET', 'personnes'); PE.l = r; try { localStorage.setItem('personnes', JSON.stringify(r)); } catch (e) { /* mémoire de l'iPhone pleine */ } return r; },
   alpha: (a, b) => a.nom.localeCompare(b.nom, 'fr', { sensitivity: 'base', numeric: true }), // accents ignorés
   vus: new Map(), // visages déjà affichés : ils reviennent tout de suite, sans passer par l'attente
-  tete: (v) => `<img class="visage${PE.vus.has(v) ? ' la' : ''}" data-f="${v}" src="${esc(PE.vus.get(v) || media('m/' + v + '/v'))}" alt="" ${PE.vus.has(v) ? 'decoding="sync"' : 'loading="lazy" decoding="async"'}>`,
+  tete(v) { const i = E.items.get(String(v).slice(0, 20)), k = v + (i && i.ro ? '.' + i.ro : ''), la = PE.vus.has(k); return `<img class="visage${la ? ' la' : ''}" data-f="${k}" src="${esc(PE.vus.get(k) || sens(media('m/' + v + '/v'), i))}" alt="" ${la ? 'decoding="sync"' : 'loading="lazy" decoding="async"'}>`; },
   // redessine sans toucher aux visages déjà là : les mêmes images sont reprises, affichées ou en route
   redessiner(html) { const m = new Map($$('img.visage', V).map((i) => [i.dataset.f, i])); V.innerHTML = html; $$('img.visage', V).forEach((i) => { const a = m.get(i.dataset.f); if (a) { m.delete(i.dataset.f); i.replaceWith(a); } }); },
   ouiNon: () => `<button data-r="oui">${ic('ok')}Oui</button><button data-r="non">${ic('croix')}Non</button>`,
