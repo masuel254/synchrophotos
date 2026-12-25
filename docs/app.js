@@ -194,7 +194,9 @@ function fermerF() { const f = $('#feuille'); f.hidden = true; f.textContent = '
 $('#feuille').addEventListener('click', (e) => { if (e.target.id === 'feuille' || e.target.closest('[data-fermer]')) fermerF(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (!$('#feuille').hidden) fermerF(); else if (L || montage.ouvert()) history.back(); else if (S.ids.size || S.vers || S.mode) finSel(); } if (L && $('#feuille').hidden) { if (e.key === 'ArrowLeft') L.aller(-1); if (e.key === 'ArrowRight') L.aller(1); } });
 function confirmer(t, m, b, f) { feuille(`<h1>${esc(t)}</h1><p>${esc(m)}</p><div class="bloc"><button class="bouton" id="oui">${esc(b)}</button><button class="bouton clair" data-fermer>Annuler</button></div>`, (x) => { $('#oui', x).onclick = async () => { fermerF(); try { await f(); } catch (e) { dire(e.message); } }; }); }
-function demander(t, l, v, b, f) { feuille(`<h1>${esc(t)}</h1><form><label class="champ">${esc(l)}<input name="v" value="${esc(v)}" maxlength="100" required autocomplete="off"></label><button class="bouton">${esc(b)}</button></form>`, (x) => { const i = $('input', x); i.focus(); i.select(); $('form', x).onsubmit = async (e) => { e.preventDefault(); const w = i.value.trim(); if (!w) return; fermerF(); try { await f(w); } catch (er) { dire(er.message); } }; }); }
+// le texte actuel reste, curseur à la fin : on corrige sans tout retaper
+function auBout(i) { const f = () => { const n = i.value.length; try { i.setSelectionRange(n, n); } catch (e) {} i.scrollLeft = i.scrollWidth; }; i.focus(); f(); requestAnimationFrame(f); }
+function demander(t, l, v, b, f) { feuille(`<h1>${esc(t)}</h1><form><label class="champ">${esc(l)}<input name="v" value="${esc(v)}" maxlength="100" required autocomplete="off"></label><button class="bouton">${esc(b)}</button></form>`, (x) => { const i = $('input', x); auBout(i); $('form', x).onsubmit = async (e) => { e.preventDefault(); const w = i.value.trim(); if (!w) return; fermerF(); try { await f(w); } catch (er) { dire(er.message); } }; }); }
 const ligne = (i, t, s, d = '', a = '') => `<${a ? 'button' : 'div'} class="ligne" ${a}>${typeof i === 'string' ? ic(i) : imgde(i)}<span><strong>${esc(t)}</strong>${s ? `<small>${esc(s)}</small>` : ''}</span>${d ? `<em>${esc(d)}</em>` : ''}</${a ? 'button' : 'div'}>`;
 function feuilleAlbums(ids) {
   const l = triAlbums(), t0 = (E.items.get(ids[0]) || {}).t, loin = (x) => (x.a ? Math.abs(Date.UTC(x.a, x.m ? x.m - 1 : 6, 15) - t0) : Infinity), aFaire = RA.reste().sort((x, y) => loin(x) - loin(y) || 0); // les plus proches de la photo d'abord
@@ -674,7 +676,7 @@ async function miniatures(f, k) { // l'iPhone sait lire ses HEIC et ses vidéos 
   } finally { URL.revokeObjectURL(u); if (k === 'v' && s) { s.removeAttribute('src'); s.load(); } }
 }
 // Une version plus récente de l'appli est en ligne : elle se recharge toute seule, sauf au milieu de quelque chose. Une seule fois par version, pour ne jamais tourner en rond.
-const APPLI = '0.1.54'; let appliVue = 0;
+const APPLI = '0.1.55'; let appliVue = 0;
 async function rafraichirAppli() {
   if (Date.now() - appliVue < 60000) return; appliVue = Date.now(); let v; try { v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch (e) { return; } // sans réseau : plus tard
   if (!v || v === APPLI || sessionStorage.getItem('appli') === v || Q.actif || Z.actif || L || montage.ouvert() || !$('#feuille').hidden || S.ids.size || S.vers || S.mode) return;
