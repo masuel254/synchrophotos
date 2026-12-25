@@ -114,7 +114,12 @@ class Personnes {
     const g = this.groupes.get(+id); if (!g) return null; const l = g.l.filter((k) => this.vive(this.p[k])), proches = [];
     if (l.length) for (const h of this.groupes.values()) { if (h === g || !h.l.length || h.cache) continue; const s = cos(this.moyen(g), this.moyen(h)); if (s >= PEUT) proches.push([s + (h.nom && !g.nom ? 1 : 0), h]); } // une personne déjà nommée est proposée en premier
     const bons = []; for (const [, h] of proches.sort((a, b) => b[0] - a[0]).slice(0, 40)) if (bons.length < 6 && this.possible(g, h) && this.ids(h).length) bons.push(h);
-    return Object.assign(this.vue(g), { visages: l.map((k) => ({ id: this.p[k], v: this.nommer(k) })), proches: bons.map((h) => this.vue(h)) });
+    return Object.assign(this.vue(g), { visages: l.map((k) => ({ id: this.p[k], v: this.nommer(k) })), proches: bons.map((h) => this.vue(h)), connus: g.nom ? undefined : this.connus(g) });
+  }
+  // les personnes déjà nommées, à toucher pour ranger ce visage : les plus ressemblantes d'abord, puis les plus fréquentes
+  connus(g) {
+    const l = []; for (const h of this.groupes.values()) if (h !== g && h.nom && !h.cache && h.l.length && !(g.non || []).includes(h.id) && !(h.non || []).includes(g.id)) { const s = g.l.length ? cos(this.moyen(g), this.moyen(h)) : 0, v = this.vue(h); if (v.n) l.push([s >= 0.3 ? s : 0, v]); }
+    return l.sort((a, b) => b[0] - a[0] || b[1].n - a[1].n).slice(0, 80).map((x) => x[1]);
   }
   visage(nom) { const m = /^([0-9a-f]{20})-([0-9]{1,3})$/.exec(nom), l = m && this.photos.get(m[1]); return l ? l.find((k) => this.w[k].r === +m[2]) : undefined; }
   agir(o) {
