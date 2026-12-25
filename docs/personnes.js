@@ -5,7 +5,7 @@ const PE = {
   l: null, seuls: false, caches: false, choix: null, max: 120,
   lire() { if (!PE.l) { try { PE.l = JSON.parse(localStorage.getItem('personnes')); } catch (e) { PE.l = null; } } return PE.l; },
   async charger() { const r = await api('GET', 'personnes'); PE.l = r; try { localStorage.setItem('personnes', JSON.stringify(r)); } catch (e) { /* mémoire de l'iPhone pleine */ } return r; },
-  tete: (v) => `<img src="${media('m/' + v + '/v')}" alt="" loading="lazy" decoding="async">`,
+  tete: (v) => `<img class="visage" src="${media('m/' + v + '/v')}" alt="" loading="lazy" decoding="async">`,
   carte: (g) => `<button class="tetep" data-va="personne-${g.id}"><span class="im">${PE.tete(g.tete)}</span><strong${g.nom ? '' : ' class="sans"'}>${esc(g.nom || 'Qui est-ce ?')}</strong><small>${pl(g.n, 'photo')}</small></button>`,
   // pour Collections : les personnes déjà connues de l'iPhone, sans attendre
   rang() { const l = (PE.lire()?.groupes || []).filter((g) => !g.cache).slice(0, 12); return titre('Personnes', 'personnes') + (l.length ? `<div class="rang">${l.map(PE.carte).join('')}</div>` : `<div class="lignes" style="padding-top:0;padding-bottom:0">${ligne('personne', 'Retrouver les personnes', 'Les visages de tes photos, regroupés', '', 'data-va="personnes"')}</div>`); },
@@ -54,7 +54,7 @@ const PE = {
         + '<div class="puces onglets"><button data-o="v">Visages</button><button data-o="p">Photos</button></div><div id="g"></div>'; entete();
       const visages = () => {
         const s = PE.choix; if (G) G.fin(); const h = $('#g'); h.className = ''; h.removeAttribute('style');
-        h.innerHTML = `<div class="texte"><p>${s ? 'Touche les visages qui ne sont pas ' + (g.nom ? 'ceux de ' + esc(g.nom) : 'ceux de cette personne') + '.' : 'Un visage n\'est pas à sa place ? Retire-le, la photo ne change pas.'}</p></div><div class="tetes5">${vis.slice(0, combien).map((v) => `<button data-v="${v.v}" class="${s && s.has(v.v) ? 'oui' : ''}" aria-label="Visage du ${esc(fCourt(date(v)))}">${PE.tete(v.v)}</button>`).join('')}</div><div class="bloc">${vis.length > combien ? '<button class="bouton clair" id="vp">Voir plus de visages</button>' : ''}${s ? `<button class="bouton" id="vr" ${s.size ? '' : 'disabled'}>${s.size ? 'Retirer ' + pl(s.size, 'visage') : 'Retirer'}</button><button class="bouton clair" id="va">Annuler</button>` : '<button class="bouton clair" id="vs">Retirer des visages</button>'}</div>`;
+        h.innerHTML = `<div class="retirer"><p>${s ? 'Touche les visages à retirer.' : 'Un visage n\'est pas à sa place ? Retire-le, la photo ne change pas.'}</p>${s ? `<button class="bouton clair" id="va">Annuler</button><button class="bouton" id="vr" ${s.size ? '' : 'disabled'}>${s.size ? 'Retirer ' + pl(s.size, 'visage') : 'Retirer'}</button>` : '<button class="bouton clair" id="vs">Retirer</button>'}</div><div class="tetes5">${vis.slice(0, combien).map((v) => `<button data-v="${v.v}" class="${s && s.has(v.v) ? 'oui' : ''}" aria-label="Visage du ${esc(fCourt(date(v)))}">${PE.tete(v.v)}</button>`).join('')}</div><div class="bloc">${vis.length > combien ? '<button class="bouton clair" id="vp">Voir plus de visages</button>' : ''}</div>`;
         const b = (q, f) => { if ($(q)) $(q).onclick = f; }; b('#vp', () => { combien += 200; visages(); }); b('#vs', () => { PE.choix = new Set(); visages(); }); b('#va', () => { PE.choix = null; visages(); });
         b('#vr', async () => { const l = [...PE.choix]; PE.choix = null; try { const r = await agir({ action: 'retirer', visages: l }); dire(pl(l.length, 'visage retiré', 'visages retirés') + '.'); if (ici()) { if (r && r.n) relire(); else history.back(); } } catch (x) { dire(x.message); } });
         $$('[data-v]', h).forEach((e) => { e.onclick = () => { const v = e.dataset.v; if (!PE.choix) return lecteur(items, v.slice(0, 20)); if (PE.choix.has(v)) PE.choix.delete(v); else PE.choix.add(v); e.classList.toggle('oui'); const r = $('#vr'); r.disabled = !PE.choix.size; r.textContent = PE.choix.size ? 'Retirer ' + pl(PE.choix.size, 'visage') : 'Retirer'; }; });
@@ -66,3 +66,6 @@ const PE = {
     },
   },
 };
+// un visage pas encore découpé : on le redemande tout seul, de moins en moins souvent
+document.addEventListener('load', (e) => { if (e.target.classList?.contains('visage')) e.target.classList.add('la'); }, true);
+document.addEventListener('error', (e) => { const i = e.target; if (!i.classList?.contains('visage')) return; const n = +i.dataset.n || 0; if (n > 7) return i.classList.add('la'); i.dataset.n = n + 1; setTimeout(() => { if (i.isConnected) { const u = i.src; i.removeAttribute('src'); i.src = u.replace(/([?&])e=[0-9]+$/, '') + (u.includes('?') && !/\?e=/.test(u) ? '&' : '?') + 'e=' + (n + 1); } }, Math.min(30000, 1500 * 2 ** n)); }, true);
