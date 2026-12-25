@@ -5,6 +5,8 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const meta = require('./meta'), lieux = require('./lieux'), { Versions } = require('./versions');
 
 const nu = (s) => String(s).normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, ''); // « 2010/08 Mer » et « 2010-08 - Mer » : même nom
+// Les dates des noms d'albums toujours avec des barres : « 2015-07 - Mer » devient « 2015/07 - Mer ». Le tiret avant le titre reste. (la même règle est dans l'appli, albums.js)
+const barres = (n) => String(n).replace(/(^|[^\d\/_.–-])((?:19|20)\d\d)[-–_.\/]([01]?\d)(?:[-–_.\/]([0-3]?\d))?(?!\d)(?![-–_.\/]\d)/g, (t, x, a, m, j) => (+m < 1 || +m > 12 || (j !== undefined && !+j) || +j > 31 ? t : x + a + '/' + m + (j ? '/' + j : ''))).replace(/(^|[^\d\/_.–-])(?:([0-3]?\d)[-–_.\/])?([01]?\d)[-–_.\/]((?:19|20)\d\d)(?!\d)(?![-–_.\/]\d)/g, (t, x, j, m, a) => (+m < 1 || +m > 12 || (j !== undefined && !+j) || +j > 31 ? t : x + (j ? j + '/' : '') + m + '/' + a));
 
 class Magasin {
   constructor(racine) {
@@ -130,8 +132,9 @@ class Magasin {
     fs.rmSync(this.chemin(i), { force: true }); ['s', 'm'].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true }));
     if (this.paquet) this.paquet.oublier(i.id); i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp'].forEach((k) => delete i[k]);
   }
+  datesAlbums() { const l = [...this.albums.values()].filter((a) => !a.z && barres(a.nom) !== a.nom); l.forEach((a) => { a.nom = barres(a.nom); }); this.ecrire(l); return l.length; }
   albumNomme(nom) { const k = nu(nom); if (k.length < 3) return null; for (const a of this.albums.values()) if (!a.z && nu(a.nom) === k) return a; return null; }
-  album(nom) { const a = { album: 1, id: 'a' + crypto.randomBytes(6).toString('hex'), nom: String(nom).trim().slice(0, 100) || 'Sans titre', ids: [], cree: Date.now() }; this.albums.set(a.id, a); return a; }
+  album(nom) { const a = { album: 1, id: 'a' + crypto.randomBytes(6).toString('hex'), nom: barres(nom).trim().slice(0, 100) || 'Sans titre', ids: [], cree: Date.now() }; this.albums.set(a.id, a); return a; }
 }
 function hacher(f) { return new Promise((ok, ko) => { const h = crypto.createHash('sha256'); fs.createReadStream(f, { highWaterMark: 1 << 18 }).on('data', (b) => h.update(b)).on('error', ko).on('end', () => ok(h.digest('hex'))); }); }
-module.exports = { Magasin, hacher, nu };
+module.exports = { barres, Magasin, hacher, nu };

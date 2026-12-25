@@ -389,7 +389,7 @@ async function suivre() {
 const MJ = { e: null, lance: 0, ko: '' }, partir = (e, r) => { MJ.lance = Date.now(); MJ.neuve = e.neuve; MJ.vu = r ? r.t : 0; }; // « vu » : dernier résultat connu avant de partir
 // Refaire les albums : la liste, les propositions en cours, et les ajustements faits à la main.
 const RA = {
-  p: [], photos: [], ...(() => { try { return { choix: {}, sans: {}, plus: {}, ...JSON.parse(localStorage.getItem('albumsChoix')) }; } catch (e) { return { choix: {}, sans: {}, plus: {} }; } })(), texte: () => localStorage.getItem('albumsGoogle') || '',
+  p: [], photos: [], ...(() => { try { const o = { choix: {}, sans: {}, plus: {}, ...JSON.parse(localStorage.getItem('albumsChoix')) }; for (const k in o) o[k] = Object.fromEntries(Object.entries(o[k]).map(([n, v]) => [refaire.barres ? refaire.barres(n) : n, v])); return o; } catch (e) { return { choix: {}, sans: {}, plus: {} }; } })(), texte: () => refaire.barres(localStorage.getItem('albumsGoogle') || ''),
   chercher(l) {
     RA.photos = E.tri.filter((i) => i.t !== SD && i.dn !== 2 && !capture(i)).reverse().map((i) => ({ id: i.id, t: i.t, v: i.v, c: i.c ? pays(i.c) : '', la: i.la, lo: i.lo }));
     const rang = new Map(RA.photos.map((i, k) => [i.id, k])), noms = [...E.albums.values()].map((a) => a.nom), faits = new Set(noms.map(refaire.cle)), pris = new Set([...E.albums.values()].flatMap((a) => a.ids)), main = [];
@@ -439,7 +439,7 @@ function proposition(h, o) {
   }
   const borne = o.i !== undefined, d = borne && RA.photos[o.M[o.i][0]].t, f = borne && RA.photos[o.M[o.j][1] - 1].t, retirees = new Set(RA.sans[o.x.nom]), le = (t) => maj1(fJourAn(t)) + ' à ' + fHeure(t), b = (k, t, on) => `<button class="rond" data-b="${k}" aria-label="${t}" ${on ? '' : 'disabled style="opacity:.3"'}><span style="font-size:26px;line-height:1">${/plus/.test(k) ? '+' : '−'}</span></button>`;
   ids.sans = RA.toutes(o).filter((x) => retirees.has(x)).length;
-  const nommer = () => demander('Nom de l\'album', 'Nom', o.x.nom, 'Enregistrer', async (n) => { n = n.replace(/\|/g, ' ').trim().slice(0, 100); if (!n || n === o.x.nom) return; if ([...E.albums.values()].some((a) => refaire.cle(a.nom) === refaire.cle(n))) throw new Error('Un album porte déjà ce nom.'); RA.renommer(o, n); VUES.refaire(String(R.arg)); });
+  const nommer = () => demander('Nom de l\'album', 'Nom', o.x.nom, 'Enregistrer', async (n) => { n = refaire.barres(n.replace(/\|/g, ' ')).trim().slice(0, 100); if (!n || n === o.x.nom) return; if ([...E.albums.values()].some((a) => refaire.cle(a.nom) === refaire.cle(n))) throw new Error('Un album porte déjà ce nom.'); RA.renommer(o, n); VUES.refaire(String(R.arg)); });
   h.innerHTML = `<section class="etat"><strong>${pl(ids.length, 'photo proposée', 'photos proposées')}</strong>${o.x.n ? `<p style="margin-top:4px">Google en affiche ${nb(o.x.n)}${o.x.partage ? ', avec peut-être celles d\'autres personnes : l\'album est partagé' : ''}.</p>` : ''}</section>
     <div class="lignes">${ligne('crayon', o.x.nom, 'Changer le nom', '', 'data-nom')}${ligne('date', 'Choisir les dates', 'Dans un calendrier', '', 'data-jours')}${ligne('plus', 'Ajouter des photos', 'Prises un autre jour, ou oubliées', '', 'data-plus')}${borne ? `<div class="ligne"><span data-jours role="button"><strong>Début</strong><small>${esc(le(d))}</small></span>${b('d-moins', 'Commencer plus tard', o.i < o.j)}${b('d-plus', 'Commencer plus tôt', o.i > 0)}</div><div class="ligne"><span data-jours role="button"><strong>Fin</strong><small>${esc(le(f))}</small></span>${b('f-moins', 'Finir plus tôt', o.j > o.i)}${b('f-plus', 'Finir plus tard', o.j < o.M.length - 1)}</div>` : ''}</div>
     <div class="bloc"><button class="bouton" id="rc">Créer cet album</button></div><div class="texte" style="padding-bottom:6px"><p>${borne ? 'À côté de Début et Fin, touche + ou − pour prendre plus ou moins de photos. ' : ''}Pour retirer une seule photo, appuie longtemps dessus, puis touche « Retirer ».</p></div>${ids.sans ? `<div class="lignes" style="padding:0 16px 12px">${ligne('croix', pl(ids.sans, 'photo retirée', 'photos retirées'), 'Toucher pour les remettre', '', 'data-remettre')}</div>` : ''}<div id="g"></div>`;
@@ -603,7 +603,7 @@ async function miniatures(f, k) { // l'iPhone sait lire ses HEIC et ses vidéos 
   } finally { URL.revokeObjectURL(u); if (k === 'v' && s) { s.removeAttribute('src'); s.load(); } }
 }
 // Une version plus récente de l'appli est en ligne : elle se recharge toute seule, sauf au milieu de quelque chose. Une seule fois par version, pour ne jamais tourner en rond.
-const APPLI = '0.1.38'; let appliVue = 0;
+const APPLI = '0.1.39'; let appliVue = 0;
 async function rafraichirAppli() {
   if (Date.now() - appliVue < 60000) return; appliVue = Date.now(); let v; try { v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch (e) { return; } // sans réseau : plus tard
   if (!v || v === APPLI || sessionStorage.getItem('appli') === v || Q.actif || Z.actif || L || montage.ouvert() || !$('#feuille').hidden || S.ids.size || S.vers || S.mode) return;

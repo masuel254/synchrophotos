@@ -5,6 +5,8 @@
   const H = 3600e3, J = 24 * H, TROU = 4 * H, MARGE = 31 * J, SEUIL = 3.2; // un moment : des photos prises sans pause de plus de 4 heures
   const norme = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const cle = (s) => norme(s).replace(/ /g, '');
+  // dates toujours avec des barres, même règle que sur la Freebox (magasin.js)
+  const barres = (n) => String(n).replace(/(^|[^\d\/_.–-])((?:19|20)\d\d)[-–_.\/]([01]?\d)(?:[-–_.\/]([0-3]?\d))?(?!\d)(?![-–_.\/]\d)/g, (t, x, a, m, j) => (+m < 1 || +m > 12 || (j !== undefined && !+j) || +j > 31 ? t : x + a + '/' + m + (j ? '/' + j : ''))).replace(/(^|[^\d\/_.–-])(?:([0-3]?\d)[-–_.\/])?([01]?\d)[-–_.\/]((?:19|20)\d\d)(?!\d)(?![-–_.\/]\d)/g, (t, x, j, m, a) => (+m < 1 || +m > 12 || (j !== undefined && !+j) || +j > 31 ? t : x + (j ? j + '/' : '') + m + '/' + a));
   // mots qui ne disent rien du lieu
   const VIDES = new Set(('anniversaire anniv noel saint sainte sylvestre reveillon fete ecole communion bapteme mariage civil pacs naissance repas restaurant soiree vacances ete hiver printemps automne seminaire voyage week end weekend sejour plage zoo parc visite journee vue cote sur sous les des aux avec pour chez dans mer ans famille amis divers mamie papi papa maman team show concert halloween paques spa theatre foot velo sport piscine sortie balade'
     + ' janvier fevrier mars avril mai juin juillet aout septembre octobre novembre decembre').split(' '));
@@ -15,7 +17,7 @@
     const vus = new Set(), l = [];
     for (let s of String(texte).split('\n')) {
       s = s.replace(/[\u00a0\u202f]/g, ' ').replace(/^[\s•*-]+/, '').trim(); if (!s) continue;
-      const m = /^(.*?)\s*(?:\|\s*([\d ]*)\s*(?:\|\s*(.*))?|\(\s*(\d[\d ]*)\s*(?:éléments?)?\s*(?:,\s*(.*))?\))$/.exec(s), nom = (m ? m[1] : s).trim().slice(0, 100); if (!nom || vus.has(cle(nom))) continue; vus.add(cle(nom));
+      const m = /^(.*?)\s*(?:\|\s*([\d ]*)\s*(?:\|\s*(.*))?|\(\s*(\d[\d ]*)\s*(?:éléments?)?\s*(?:,\s*(.*))?\))$/.exec(s), nom = barres(m ? m[1] : s).trim().slice(0, 100); if (!nom || vus.has(cle(nom))) continue; vus.add(cle(nom));
       const n = m ? +String(m[2] || m[4] || '').replace(/ /g, '') || 0 : 0, d = dateDe(nom); l.push({ nom, n, partage: !!m && /partag/i.test(m[3] || m[5] || ''), ...d });
     }
     return l;
@@ -87,5 +89,5 @@
     const autre = L.find((q) => { const c = Math.max(0, W[Math.min(p.j, q.j) + 1][0] - W[Math.max(p.i, q.i)][0]); return q !== p && c / (p.n + q.n - c) < 0.5; });
     return { ...p, sur: p.preuve && p.juste && p.libre && p.cout < 1 && (!autre || autre.cout - p.cout > 0.6) ? 1 : 0 };
   }
-  dehors.refaire = { lire, proposer, tailler, bornes, cle };
+  dehors.refaire = { barres, lire, proposer, tailler, bornes, cle };
 })(typeof module === 'object' && module.exports ? module.exports : window);
