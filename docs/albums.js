@@ -4,9 +4,25 @@
   'use strict';
   const H = 3600e3, J = 24 * H, TROU = 4 * H, MARGE = 31 * J, SEUIL = 3.2; // un moment : des photos prises sans pause de plus de 4 heures
   const norme = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const cle = (s) => norme(s).replace(/ /g, '');
+  const cle = (s) => norme(forme(s)).replace(/ /g, ''); // « 12/2031 Bal » et « 2031/12 - Bal » : même album
   // dates toujours avec des barres, même règle que sur la Freebox (magasin.js)
   const barres = (n) => String(n).replace(/(^|[^\d\/_.–-])((?:19|20)\d\d)[-–_.\/]([01]?\d)(?:[-–_.\/]([0-3]?\d))?(?!\d)(?![-–_.\/]\d)/g, (t, x, a, m, j) => (+m < 1 || +m > 12 || (j !== undefined && !+j) || +j > 31 ? t : x + a + '/' + m + (j ? '/' + j : ''))).replace(/(^|[^\d\/_.–-])(?:([0-3]?\d)[-–_.\/])?([01]?\d)[-–_.\/]((?:19|20)\d\d)(?!\d)(?![-–_.\/]\d)/g, (t, x, j, m, a) => (+m < 1 || +m > 12 || (j !== undefined && !+j) || +j > 31 ? t : x + (j ? j + '/' : '') + m + '/' + a));
+  // (même règle que sur la Freebox, magasin.js) Les noms d'albums toujours sous la forme « Année/Mois - Titre » : « 12/2031 - Bal », « 2031-12 Bal » et « Bal 12/2031 » deviennent « 2031/12 - Bal ». Sans mois dans le nom, l'année seule reste.
+  const MOIS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+  const forme = (nom) => {
+    const n = barres(String(nom).normalize('NFC')).replace(/\s+/g, ' ').trim(), s = [...n].map((c) => c.normalize('NFD')[0]).join('').toLowerCase(); let r;
+    const ecrit = (a, m, t) => { t = t.replace(/^[\s\-–—_:,]+/, '').replace(/[\s\-–—_:,]+$/, ''); return a + (m ? '/' + String(+m).padStart(2, '0') : '') + (t ? ' - ' + t : ''); }, bon = (m) => +m >= 1 && +m <= 12;
+    if ((n.match(/(19|20)\d\d\/\d|\d\/(19|20)\d\d/g) || []).length > 1) return n; // « du … au … » : laissé tel quel
+    if ((r = /^((?:19|20)\d\d)\/(\d\d?)(?:\/\d\d?)?(?![\d\/])(.*)$/.exec(n))) return bon(r[2]) ? ecrit(r[1], r[2], r[3]) : n;
+    if ((r = /^(?:\d\d?\/)?(\d\d?)\/((?:19|20)\d\d)(?![\d\/])(.*)$/.exec(n))) return bon(r[1]) ? ecrit(r[2], r[1], r[3]) : n;
+    if ((r = new RegExp('^(?:\\d\\d? )?(' + MOIS.join('|') + ') ((?:19|20)\\d\\d)(?!\\d)').exec(s))) return ecrit(r[2], MOIS.indexOf(r[1]) + 1, n.slice(r[0].length));
+    if ((r = /^(.*?)[\s(–-]+(?:\d\d?\/)?(\d\d?)\/((?:19|20)\d\d)\)?$/.exec(n)) && bon(r[2])) return ecrit(r[3], r[2], r[1]);
+    if ((r = /^(.*?)[\s(–-]+((?:19|20)\d\d)\/(\d\d?)(?:\/\d\d?)?\)?$/.exec(n)) && bon(r[3])) return ecrit(r[2], r[3], r[1]);
+    if ((r = /^((?:19|20)\d\d)(?![-–_.\/]?\d)(.*)$/.exec(n))) return ecrit(r[1], 0, r[2]);
+    return n;
+  };
+  // la liste de Google, réécrite avec les noms harmonisés
+  const liste = (texte) => lire(texte).map((x) => x.nom + ' | ' + (x.n || '') + (x.partage ? ' | partagé' : '')).join('\n');
   // mots qui ne disent rien du lieu
   const VIDES = new Set(('anniversaire anniv noel saint sainte sylvestre reveillon fete ecole communion bapteme mariage civil pacs naissance repas restaurant soiree vacances ete hiver printemps automne seminaire voyage week end weekend sejour plage zoo parc visite journee vue cote sur sous les des aux avec pour chez dans mer ans famille amis divers mamie papi papa maman team show concert halloween paques spa theatre foot velo sport piscine sortie balade'
     + ' janvier fevrier mars avril mai juin juillet aout septembre octobre novembre decembre').split(' '));
@@ -17,7 +33,7 @@
     const vus = new Set(), l = [];
     for (let s of String(texte).split('\n')) {
       s = s.replace(/[\u00a0\u202f]/g, ' ').replace(/^[\s•*-]+/, '').trim(); if (!s) continue;
-      const m = /^(.*?)\s*(?:\|\s*([\d ]*)\s*(?:\|\s*(.*))?|\(\s*(\d[\d ]*)\s*(?:éléments?)?\s*(?:,\s*(.*))?\))$/.exec(s), nom = barres(m ? m[1] : s).trim().slice(0, 100); if (!nom || vus.has(cle(nom))) continue; vus.add(cle(nom));
+      const m = /^(.*?)\s*(?:\|\s*([\d ]*)\s*(?:\|\s*(.*))?|\(\s*(\d[\d ]*)\s*(?:éléments?)?\s*(?:,\s*(.*))?\))$/.exec(s), nom = forme(m ? m[1] : s).slice(0, 100); if (!nom || vus.has(cle(nom))) continue; vus.add(cle(nom));
       const n = m ? +String(m[2] || m[4] || '').replace(/ /g, '') || 0 : 0, d = dateDe(nom); l.push({ nom, n, partage: !!m && /partag/i.test(m[3] || m[5] || ''), ...d });
     }
     return l;
@@ -100,5 +116,5 @@
     const cause = p.mois < 0.5 ? 'mois' : !x.n ? 'nombre' : p.n < x.n - Math.max(2, x.n * 0.1) ? 'moins' : p.n > x.n + Math.max(2, x.n * trop) ? 'plus' : !seul ? 'autre' : !p.libre ? 'pris' : !p.preuve ? (o.lieu ? 'lieu' : 'bord') : '';
     return { ...p, cause, sur: cause ? 0 : 1, autre: seul || !autre ? null : [autre.i, autre.j] };
   }
-  dehors.refaire = { moment, barres, lire, proposer, tailler, bornes, cle };
+  dehors.refaire = { moment, forme, liste, barres, lire, proposer, tailler, bornes, cle };
 })(typeof module === 'object' && module.exports ? module.exports : window);

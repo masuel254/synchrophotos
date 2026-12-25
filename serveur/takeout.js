@@ -3,7 +3,7 @@
 // être dans une AUTRE archive que la photo : ils sont gardés, et appliqués quand la photo ou la fiche arrive.
 'use strict';
 const fs = require('fs'), fsp = require('fs/promises'), path = require('path'), crypto = require('crypto');
-const zip = require('./zip'), meta = require('./meta'), { barres } = require('./magasin');
+const zip = require('./zip'), meta = require('./meta'), { forme } = require('./magasin');
 const SUF = '.supplemental-metadata', RETOUCHE = /-(edited|modifi[ée]e?|edit|bearbeitet|editado|modificato|bewerkt)$/i;
 const nfc = (s) => s.normalize('NFC');
 
@@ -128,7 +128,7 @@ class Takeout {
     // un album repris de l'ancien dossier porte déjà ce nom : on le complète au lieu d'en montrer deux
     const m = titre && (!this.albumsDe.has(dos) || (a && a.auto)) && this.ancien ? this.ancien(titre) : null;
     if (m && m !== a) { if (a) { m.ids = [...new Set([...m.ids, ...a.ids])]; a.ids = []; a.z = 1; } this.mag.ecrire(a ? [m, a] : [m]); this.noter([{ k: 'a', d: dos, a: m.id }]); return m; }
-    if (!a && !this.albumsDe.has(dos)) { a = this.mag.album(titre || dos); a.auto = titre ? 0 : 1; this.mag.ecrire([a]); this.noter([{ k: 'a', d: dos, a: a.id }]); } else if (a && a.auto && titre) { a.nom = barres(titre).slice(0, 100); a.auto = 0; this.mag.ecrire([a]); }
+    if (!a && !this.albumsDe.has(dos)) { a = this.mag.album(titre || dos); a.auto = titre ? 0 : 1; this.mag.ecrire([a]); this.noter([{ k: 'a', d: dos, a: a.id }]); } else if (a && a.auto && titre) { a.nom = forme(titre).slice(0, 100); a.auto = 0; this.mag.ecrire([a]); }
     return a;
   }
   classer(dos, i) { if (!dos || horsAlbum(dos)) return; const a = this.album(dos, null); if (a && !a.z && !a.ids.includes(i.id)) { a.ids.push(i.id); (this.sales = this.sales || new Set()).add(a); } }

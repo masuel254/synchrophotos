@@ -3,7 +3,7 @@
 // Au moindre doute, une photo est comptée comme absente : mieux vaut en garder une de trop.
 'use strict';
 const fs = require('fs'), fsp = require('fs/promises'), path = require('path');
-const { Magasin, hacher, nu } = require('./magasin'), meta = require('./meta');
+const { Magasin, hacher, nu, cleAlbum } = require('./magasin'), meta = require('./meta');
 const IGNORE = /^(\.|@|#|~\$|thumbs\.db$|desktop\.ini$|picasa\.ini$|zbthumbnail\.info$)/i, dors = (n) => new Promise((r) => setTimeout(r, n));
 
 class Comparer {
@@ -68,9 +68,9 @@ class Comparer {
       const o = this.lus.get(p); if (!o) continue; const x = p.indexOf('/'), d = dos(x < 0 ? '' : p.slice(0, x)), v = await this.juger(o); d.n++; d[v.c]++; if (v.moins) d.moins++;
       if (v.c === 'a' || v.c === 'e') { if (d.absentes.length < 300) d.absentes.push(p.slice(x + 1)); } else (de.get(this.mag.versions.principale(v.i).id) || []).forEach((a) => d.al.set(a, (d.al.get(a) || 0) + 1));
     }
-    const parNom = new Map(); for (const a of this.mag.albums.values()) if (!a.z && nu(a.nom) && !parNom.has(nu(a.nom))) parNom.set(nu(a.nom), a);
+    const parNom = new Map(); for (const a of this.mag.albums.values()) if (!a.z) for (const n of [a.nom, a.av]) if (n && cleAlbum(n) && !parNom.has(cleAlbum(n))) parNom.set(cleAlbum(n), a);
     return [...g.values()].map(({ al, ...d }) => { // l'album du même nom, sinon celui où sont le plus de photos du dossier
-      const a = parNom.get(nu(d.nom)) || ([...al].sort((x, y) => y[1] - x[1])[0] || [])[0]; if (!a) return d;
+      const a = parNom.get(cleAlbum(d.nom)) || ([...al].sort((x, y) => y[1] - x[1])[0] || [])[0]; if (!a) return d;
       return Object.assign(d, { album: a.nom, albumN: a.ids.filter((id) => { const i = this.mag.items.get(id); return i && !i.z && !i.x; }).length, dansAlbum: al.get(a) || 0 });
     }).sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
   }

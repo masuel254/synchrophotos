@@ -205,7 +205,7 @@ class Depot {
     if (autres.length) this.refus.set(o.p, { r: autres.length + (autres.length > 1 ? ' fichiers non repris' : ' fichier non repris') + ' dans ce .zip (' + [...new Set(autres.map((e) => path.extname(e.nom).toLowerCase() || 'sans type'))].slice(0, 5).join(', ') + '). Le .zip est gardé' });
   }
   classer(T, nom, i) {
-    let a = this.mag.albums.get(T.albums.get(nom)); if (!a || a.z) { const k = nu(nom); a = this.mag.albumNomme(nom) || [...this.mag.albums.values()].find((x) => !x.z && (x.nom === nom || (k && nu(x.nom) === k))); if (!a) { a = this.mag.album(nom); this.mag.ecrire([a]); } T.albums.set(nom, a.id); }
+    let a = this.mag.albums.get(T.albums.get(nom)); if (!a || a.z) { a = this.mag.albumNomme(nom) || [...this.mag.albums.values()].find((x) => !x.z && (x.nom === nom || x.av === nom)); if (!a) { a = this.mag.album(nom); this.mag.ecrire([a]); } T.albums.set(nom, a.id); }
     if (!a.ids.includes(i.id)) { a.ids.push(i.id); T.sales.add(a); }
   }
   solder(T) { // dans l'ordre : l'album, le repère, et seulement ensuite le fichier du dépôt

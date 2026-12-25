@@ -2,7 +2,7 @@
 // Caddy fait le HTTPS devant. Rien n'est lisible sans mot de passe, sauf l'appli elle-même (vide).
 'use strict';
 const http = require('http'), fs = require('fs'), fsp = require('fs/promises'), path = require('path'), crypto = require('crypto'), zlib = require('zlib');
-const { Magasin, barres } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), { Comparer } = require('./comparer'), { Reprise } = require('./reprise'), { Suivi } = require('./suivi'), { Paquet } = require('./paquet'), { Depot } = require('./depot'), { Maj, CALME } = require('./maj'), meta = require('./meta');
+const { Magasin } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), { Comparer } = require('./comparer'), { Reprise } = require('./reprise'), { Suivi } = require('./suivi'), { Paquet } = require('./paquet'), { Depot } = require('./depot'), { Maj, CALME } = require('./maj'), meta = require('./meta');
 
 const RACINE = process.env.SP_DOSSIER, PORT = +process.env.SP_PORT || 8091, BASE = (process.env.SP_BASE || '/photos').replace(/\/$/, ''), RESERVE = (+process.env.SP_RESERVE_GO || 50) * 1e9;
 const ADRESSE = process.env.SP_ADRESSE || '', APPLI = [path.join(__dirname, '..', 'appli'), path.join(__dirname, '..', 'docs')].find((d) => fs.existsSync(d)) || '', MAX = 60e9;
@@ -81,7 +81,7 @@ const occupes = new Set(); let dernierMorceau = 0; // envoi depuis l'appli : une
 function menage() { // envois abandonnés depuis 7 jours, restes d'une coupure
   try { fs.readdirSync(ENV).forEach((n) => { const f = path.join(ENV, n); if (Date.now() - fs.statSync(f).mtimeMs > 7 * 864e5) fs.rmSync(f, { force: true }); }); fs.readdirSync(mag.tmp).forEach((n) => { const f = path.join(mag.tmp, n); if (Date.now() - fs.statSync(f).mtimeMs > 864e5) fs.rmSync(f, { force: true }); }); } catch (e) { console.error('Ménage :', e.message); }
   for (const i of [...mag.items.values()]) if (i.x && !i.z && Date.now() - i.x > 60 * 864e5) { try { mag.effacer(i); mag.ecrire([i]); } catch (e) { console.error(e.message); } } // corbeille : 60 jours
-  mag.sauvegarder();
+  mag.harmoniser(); mag.sauvegarder();
 }
 const ficheE = (id) => { if (!/^[0-9a-f]{32}$/.test(id)) throw new Refus(404, 'envoi inconnu'); try { return JSON.parse(fs.readFileSync(path.join(ENV, id + '.json'), 'utf8')); } catch (e) { throw new Refus(404, 'envoi inconnu'); } };
 const recu = (id) => { try { return fs.statSync(path.join(ENV, id + '.bin')).size; } catch (e) { return 0; } };
@@ -94,7 +94,7 @@ async function ecrireFlux(req, f, pos, max, mes) {
   if (mes) { mes.h = h.digest('hex'); mes.disque = disque; } return n;
 }
 const vue = (i) => (i.z || i.vd ? { id: i.id, z: 1, r: i.r } : { id: i.id, n: i.n, k: i.k, s: i.s, t: i.t, d: i.d, la: i.la, lo: i.lo, v: i.v, c: i.c, f: i.f, x: i.x, m: i.m, ro: i.ro, dn: i.dn, ds: i.ds, lv: i.lv, ap: i.ap, vs: mag.versions.autres(i).map((x) => x.s), r: i.r });
-const vueA = (a) => (a.z ? { id: a.id, z: 1, r: a.r } : { id: a.id, nom: a.nom, ids: a.ids, c: a.couv, r: a.r });
+const vueA = (a) => (a.z ? { id: a.id, z: 1, r: a.r } : { id: a.id, nom: a.nom, ids: a.ids, c: a.couv, av: a.av, lb: a.libre, r: a.r });
 // date envoyée par le raccourci : ISO 8601, ou telle que l'iPhone l'écrit en français (« 22 déc. 2026 à 18:04 », « 22/12/2026 18:04:30 »)
 const MOIS = ['janv', 'fév', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'];
 const dateIso = (s) => {
@@ -196,8 +196,9 @@ async function api(req, res, u, p) {
   }
   if ((m = /^albums(?:\/(a[0-9a-f]{12}))?$/.exec(p)) && M === 'POST') {
     const o = await lireJson(req); let a = m[1] ? mag.albums.get(m[1]) : null; if (m[1] && (!a || a.z)) throw new Refus(404, 'album inconnu'); if (!a) { if (!String(o.nom || '').trim()) throw new Refus(400, 'Donne un nom à l\'album.'); a = mag.album(o.nom); }
-    else if (o.supprimer) { a.z = 1; a.ids = []; mag.ecrire([a]); return oui(); } else if (o.nom !== undefined && String(o.nom).trim()) { a.nom = barres(o.nom).trim().slice(0, 100); a.auto = 0; }
+    else if (o.supprimer) { a.z = 1; a.ids = []; mag.ecrire([a]); return oui(); } else if (o.nom !== undefined && String(o.nom).trim()) mag.renommer(a, o.nom, o.libre);
     if (Array.isArray(o.ajouter)) { const s = new Set(a.ids); o.ajouter.forEach((x) => { const i = mag.items.get(String(x)); if (i && !i.z) s.add(mag.versions.principale(i).id); }); a.ids = [...s]; } if (Array.isArray(o.retirer)) { const s = new Set(o.retirer); a.ids = a.ids.filter((x) => !s.has(x)); } if (o.couverture && a.ids.includes(o.couverture)) a.couv = o.couverture;
+    if (!m[1]) mag.harmoniser(a); // album neuf : le mois manquant est pris dans ses photos, si elles sont sûres
     mag.ecrire([a]); return oui({ album: vueA(a) });
   }
   if (p === 'comparer' && M === 'GET') return oui(comp.rapport());
@@ -270,7 +271,7 @@ const serveur = http.createServer(async (req, res) => {
   }
 });
 serveur.requestTimeout = 0; serveur.headersTimeout = 60000; serveur.keepAliveTimeout = 65000;
-serveur.listen(PORT, '127.0.0.1', () => { console.log('SynchroPhotos ' + VERSION + ' : ' + mag.items.size + ' éléments, port ' + PORT); menage(); mag.datesAlbums(); setTimeout(() => minis.manquantes(), 5000); });
+serveur.listen(PORT, '127.0.0.1', () => { console.log('SynchroPhotos ' + VERSION + ' : ' + mag.items.size + ' éléments, port ' + PORT); menage(); setTimeout(() => minis.manquantes(), 5000); });
 setTimeout(() => paquet.remplir(), 20e3); setInterval(() => paquet.remplir(), 10 * 60e3); setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setInterval(() => rep.tic(), 60e3); setInterval(() => dep.tic(), Math.min(15e3, dep.calme)); setTimeout(() => rep.tic(), 15e3); setInterval(() => maj.tic(), 10e3); setTimeout(() => imp.tic(), 10e3); setTimeout(() => pers.tic(), 8e3); setInterval(() => pers.tic(), 5 * 60e3); setInterval(() => ctl.tic(), +process.env.SP_CONTROLE || 60e3);
 // mise à jour : on laisse finir les photos en cours d'envoi vers l'écran (8 secondes au plus)
 process.on('SIGTERM', () => { ctl.fin = true; if (pers.ts) pers.ecrire(); suivi.sauver(); sauverR(); serveur.close(() => process.exit(0)); serveur.closeIdleConnections(); setTimeout(() => process.exit(0), 8000); });

@@ -8,6 +8,29 @@ const nu = (s) => String(s).normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g,
 // Les dates des noms d'albums toujours avec des barres : « 2015-07 - Mer » devient « 2015/07 - Mer ». Le tiret avant le titre reste. (la même règle est dans l'appli, albums.js)
 const barres = (n) => String(n).replace(/(^|[^\d\/_.–-])((?:19|20)\d\d)[-–_.\/]([01]?\d)(?:[-–_.\/]([0-3]?\d))?(?!\d)(?![-–_.\/]\d)/g, (t, x, a, m, j) => (+m < 1 || +m > 12 || (j !== undefined && !+j) || +j > 31 ? t : x + a + '/' + m + (j ? '/' + j : ''))).replace(/(^|[^\d\/_.–-])(?:([0-3]?\d)[-–_.\/])?([01]?\d)[-–_.\/]((?:19|20)\d\d)(?!\d)(?![-–_.\/]\d)/g, (t, x, j, m, a) => (+m < 1 || +m > 12 || (j !== undefined && !+j) || +j > 31 ? t : x + (j ? j + '/' : '') + m + '/' + a));
 
+// Les noms d'albums toujours sous la forme « Année/Mois - Titre » : « 12/2031 - Bal », « 2031-12 Bal » et « Bal 12/2031 » deviennent « 2031/12 - Bal ». Sans mois dans le nom, l'année seule reste.
+const MOIS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+const forme = (nom) => {
+  const n = barres(String(nom).normalize('NFC')).replace(/\s+/g, ' ').trim(), s = [...n].map((c) => c.normalize('NFD')[0]).join('').toLowerCase(); let r;
+  const ecrit = (a, m, t) => { t = t.replace(/^[\s\-–—_:,]+/, '').replace(/[\s\-–—_:,]+$/, ''); return a + (m ? '/' + String(+m).padStart(2, '0') : '') + (t ? ' - ' + t : ''); }, bon = (m) => +m >= 1 && +m <= 12;
+  if ((n.match(/(19|20)\d\d\/\d|\d\/(19|20)\d\d/g) || []).length > 1) return n; // « du … au … » : laissé tel quel
+  if ((r = /^((?:19|20)\d\d)\/(\d\d?)(?:\/\d\d?)?(?![\d\/])(.*)$/.exec(n))) return bon(r[2]) ? ecrit(r[1], r[2], r[3]) : n;
+  if ((r = /^(?:\d\d?\/)?(\d\d?)\/((?:19|20)\d\d)(?![\d\/])(.*)$/.exec(n))) return bon(r[1]) ? ecrit(r[2], r[1], r[3]) : n;
+  if ((r = new RegExp('^(?:\\d\\d? )?(' + MOIS.join('|') + ') ((?:19|20)\\d\\d)(?!\\d)').exec(s))) return ecrit(r[2], MOIS.indexOf(r[1]) + 1, n.slice(r[0].length));
+  if ((r = /^(.*?)[\s(–-]+(?:\d\d?\/)?(\d\d?)\/((?:19|20)\d\d)\)?$/.exec(n)) && bon(r[2])) return ecrit(r[3], r[2], r[1]);
+  if ((r = /^(.*?)[\s(–-]+((?:19|20)\d\d)\/(\d\d?)(?:\/\d\d?)?\)?$/.exec(n)) && bon(r[3])) return ecrit(r[2], r[3], r[1]);
+  if ((r = /^((?:19|20)\d\d)(?![-–_.\/]?\d)(.*)$/.exec(n))) return ecrit(r[1], 0, r[2]);
+  return n;
+};
+const AVEC_MOIS = /^(19|20)\d\d\/\d\d( - |$)/, VAGUE = /\b(divers|vrac|administratif|documents?|papiers|a trier)\b/, cleAlbum = (n) => nu(forme(n));
+// Le mois manque : pris dans les photos si toutes ont une date sûre, du même mois, et de l'année du nom. Sinon rien n'est inventé.
+// Pas sûres : estimées, déplacées en bloc, ou à midi pile (date donnée à la main ou lue dans un nom de dossier).
+const moisPhotos = (nom, l) => {
+  if (!l.length || AVEC_MOIS.test(nom) || VAGUE.test(nom.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()) || /\d\/\d/.test(nom)) return nom;
+  const m = new Set(); for (const i of l) { if (i.dn || i.es || i.t === meta.SANS_DATE || i.t % 864e5 === 432e5) return nom; m.add(new Date(i.t).toISOString().slice(0, 7)); if (m.size > 1) return nom; }
+  const [q] = m, an = /(?:^|\D)((?:19|20)\d\d)(?!\d)/.exec(nom); if (an && an[1] !== q.slice(0, 4)) return nom; return q.replace('-', '/') + ' - ' + nom.replace(/^(19|20)\d\d( - |$)/, '').trim();
+};
+
 class Magasin {
   constructor(racine) {
     this.racine = racine; this.prive = path.join(racine, '.synchro');
@@ -132,9 +155,18 @@ class Magasin {
     fs.rmSync(this.chemin(i), { force: true }); ['s', 'm', ...[90, 180, 270].flatMap((r) => ['s-' + r, 'm-' + r, 'o-' + r])].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true }));
     if (this.paquet) this.paquet.oublier(i.id); i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp', 'ro'].forEach((k) => delete i[k]);
   }
-  datesAlbums() { const l = [...this.albums.values()].filter((a) => !a.z && barres(a.nom) !== a.nom); l.forEach((a) => { a.nom = barres(a.nom); }); this.ecrire(l); return l.length; }
-  albumNomme(nom) { const k = nu(nom); if (k.length < 3) return null; for (const a of this.albums.values()) if (!a.z && nu(a.nom) === k) return a; return null; }
-  album(nom) { const a = { album: 1, id: 'a' + crypto.randomBytes(6).toString('hex'), nom: barres(nom).trim().slice(0, 100) || 'Sans titre', ids: [], cree: Date.now() }; this.albums.set(a.id, a); return a; }
+  // noms harmonisés ; l'ancien reste dans « av » pour pouvoir y revenir, et pour reconnaître l'album. « libre » : nom voulu tel quel. « mo » : nom d'avant le mois pris dans les photos
+  harmoniser(un) {
+    const faits = [], pris = new Set(); for (const a of this.albums.values()) if (!a.z) pris.add(nu(a.nom));
+    for (const a of un ? [un] : this.albums.values()) {
+      if (a.z || a.libre) continue; const base = forme(a.mo || a.nom), n = (moisPhotos(base, a.ids.map((x) => this.items.get(x)).filter((i) => i && !i.z && !i.x)) || base).slice(0, 100); if (n === a.nom || (nu(n) !== nu(a.nom) && pris.has(nu(n)))) continue;
+      if (!a.av) a.av = a.nom; if (n === base) delete a.mo; else a.mo = base; pris.delete(nu(a.nom)); pris.add(nu(n)); a.nom = n; faits.push(a);
+    }
+    if (!un && faits.length) this.ecrire(faits); return faits.length;
+  }
+  renommer(a, nom, libre) { const n = (libre ? String(nom) : forme(nom)).trim().slice(0, 100); if (!n) return; if (n !== a.nom && !a.av) a.av = a.nom; a.nom = n; a.auto = 0; delete a.mo; if (libre) a.libre = 1; else delete a.libre; }
+  albumNomme(nom) { const k = cleAlbum(nom); if (k.length < 3) return null; const l = [...this.albums.values()].filter((a) => !a.z); return l.find((a) => cleAlbum(a.nom) === k) || l.find((a) => a.av && cleAlbum(a.av) === k) || null; }
+  album(nom) { const a = { album: 1, id: 'a' + crypto.randomBytes(6).toString('hex'), nom: forme(nom).slice(0, 100) || 'Sans titre', ids: [], cree: Date.now() }; this.albums.set(a.id, a); return a; }
 }
 function hacher(f) { return new Promise((ok, ko) => { const h = crypto.createHash('sha256'); fs.createReadStream(f, { highWaterMark: 1 << 18 }).on('data', (b) => h.update(b)).on('error', ko).on('end', () => ok(h.digest('hex'))); }); }
-module.exports = { barres, Magasin, hacher, nu };
+module.exports = { barres, forme, moisPhotos, cleAlbum, Magasin, hacher, nu };
