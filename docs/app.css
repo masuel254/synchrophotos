@@ -3,6 +3,8 @@
 @media(prefers-color-scheme:dark){:root{--fond:#111318;--encre:#e6e7ec;--gris:#b0b5bf;--doux:#20232b;--choisi:#28456f;--surchoisi:#d9e6ff;--bleu:#a9c7fa;--surbleu:#06224d;--trait:#4a4f5a;--ombre:0 2px 8px rgba(0,0,0,.5),0 8px 24px rgba(0,0,0,.4);--rouge:#ffb4ab}}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
+/* deux appuis rapides ne zooment pas la page ; la photo ouverte, la carte et le montage gardent leurs propres gestes */
+html,body,#vue,button,a,label,input{touch-action:manipulation}
 html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
 body{background:var(--fond);color:var(--encre);font:16px/1.4 Figtree,system-ui,-apple-system,sans-serif;-webkit-text-size-adjust:100%}
 button,input,a{font:inherit;color:inherit}button{border:0;background:none;padding:0;cursor:pointer}a{text-decoration:none}

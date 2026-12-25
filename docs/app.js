@@ -321,7 +321,7 @@ const VUES = {
     const texte = RA.texte(), l = refaire.lire(texte); if (!RA.p.length || n === '') RA.chercher(l);
     V.innerHTML = haut(n && RA.p[n] ? RA.p[n].x.nom : 'Refaire mes albums Google') + '<div id="ra"></div>'; const h = $('#ra');
     if (!l.length || n === 'liste') {
-      h.innerHTML = `<div class="texte"><p>Colle ici la liste de tes albums : un album par ligne, avec le nombre d'éléments affiché par Google.</p></div><form style="padding:0 16px"><label class="champ">Liste des albums<textarea style="height:46vh;padding:12px 16px;font-size:15px" placeholder="2018/05 - Lisbonne | 120"></textarea></label><button class="bouton" style="margin-top:12px">Chercher les photos</button></form>`; $('textarea', h).value = texte;
+      h.innerHTML = `<div class="texte"><p>Colle ici la liste de tes albums : un album par ligne, avec le nombre d'éléments affiché par Google.</p></div><form style="padding:0 16px"><label class="champ">Liste des albums<textarea style="height:46vh;padding:12px 16px;font-size:16px" placeholder="2018/05 - Lisbonne | 120"></textarea></label><button class="bouton" style="margin-top:12px">Chercher les photos</button></form>`; $('textarea', h).value = texte;
       $('form', h).onsubmit = (e) => { e.preventDefault(); const t = $('textarea', h).value; if (!refaire.lire(t).length) return dire('Colle d\'abord la liste.'); localStorage.setItem('albumsGoogle', t); RA.p = []; if (n) history.back(); else aller('refaire'); }; return;
     }
     if (n !== '' && RA.p[n] && RA.p[n].etat !== 'la' && RA.p[n].etat !== 'non') return proposition(h, RA.p[n]);
@@ -676,7 +676,7 @@ async function miniatures(f, k) { // l'iPhone sait lire ses HEIC et ses vidéos 
   } finally { URL.revokeObjectURL(u); if (k === 'v' && s) { s.removeAttribute('src'); s.load(); } }
 }
 // Une version plus récente de l'appli est en ligne : elle se recharge toute seule, sauf au milieu de quelque chose. Une seule fois par version, pour ne jamais tourner en rond.
-const APPLI = '0.1.55'; let appliVue = 0;
+const APPLI = '0.1.56'; let appliVue = 0;
 async function rafraichirAppli() {
   if (Date.now() - appliVue < 60000) return; appliVue = Date.now(); let v; try { v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch (e) { return; } // sans réseau : plus tard
   if (!v || v === APPLI || sessionStorage.getItem('appli') === v || Q.actif || Z.actif || L || montage.ouvert() || !$('#feuille').hidden || S.ids.size || S.vers || S.mode) return;
