@@ -15,12 +15,14 @@ const paquet = mag.paquet = new Paquet(mag, { reserve: RESERVE }), lecture = { n
 paquet.calme = () => suivi.repos() > 20e3 && Date.now() - lecture.t > 1500 && !minis.actif && !imp.actif && !rep.actif && !comp.actif && dep.actif !== 'rangement'; // ni copie, ni photos en train de défiler
 const dep = new Depot(mag, minis, { reserve: RESERVE, imports: imp.dossier, calme: +process.env.SP_DEPOT_CALME || undefined, occupe: () => suivi.repos() < 60e3 || imp.actif || !!rep.actif || comp.actif, ecran: () => minis.presse.size > 0 });
 const ctl = new (require('./controle').Controle)(mag, { occupe: () => suivi.repos() < 60e3 || Date.now() - lecture.t < 5e3 || imp.actif || !!rep.actif || comp.actif || dep.actif === 'rangement' || minis.presse.size > 0 }); // tous les fichiers relus une fois, au calme
-// Visages (visages.js, un programme à part, la nuit) : on lui dit d'attendre pendant un envoi, un rangement, le contrôle des fichiers ou une visite dans l'appli, et on lit son bilan.
+// Visages (visages.js, un programme à part) : on lui dit d'attendre pendant un envoi, un rangement ou une visite dans l'appli, et on lit son bilan.
 const VIS = path.join(mag.prive, 'visages');
-setInterval(() => { if ((suivi.repos() < 5 * 60e3 || Date.now() - lecture.t < 60e3 || minis.actif || imp.actif || rep.actif || comp.actif || dep.actif === 'rangement' || ctl.actif) && fs.existsSync(VIS)) fs.writeFile(path.join(VIS, 'occupe'), '', () => {}); }, 20e3);
+setInterval(() => { if ((suivi.repos() < 5 * 60e3 || Date.now() - lecture.t < 60e3 || minis.actif || imp.actif || rep.actif || comp.actif || dep.actif === 'rangement') && fs.existsSync(VIS)) fs.writeFile(path.join(VIS, 'occupe'), '', () => {}); }, 20e3);
 const consigne = () => { try { return JSON.parse(fs.readFileSync(path.join(VIS, 'consigne.json'), 'utf8')); } catch (e) { return {}; } };
+const { aVoir, rythme } = require('./visages');
 const pers = new (require('./personnes').Personnes)(mag, minis, { occupe: () => suivi.repos() < 60e3 || Date.now() - lecture.t < 1500 || minis.presse.size > 0 || dep.actif === 'rangement' });
-const visages = () => { try { const e = JSON.parse(fs.readFileSync(path.join(VIS, 'etat.json'), 'utf8')); delete e.ids; delete e.detail; e.age = Date.now() - (e.tic || 0); e.stop = !!consigne().arret; return e; } catch (e) { return null; } };
+const visages = () => { try { const e = JSON.parse(fs.readFileSync(path.join(VIS, 'etat.json'), 'utf8')); delete e.ids; delete e.detail; e.age = Date.now() - (e.tic || 0); e.stop = !!consigne().arret; { e.v = 2; rythme(e); e.faits = e.faits || 0; e.total = 0; for (const i of mag.items.values()) if (i.m !== 2 && aVoir(i)) e.total++; e.total = Math.max(e.total, e.faits); if (e.etat === 'fini' && e.total > e.faits) e.etat = 'attente'; } return e; } // le total compte aussi les photos arrivées depuis la dernière nuit
+  catch (e) { return null; } };
 imp.ancien = (nom) => { const a = mag.albumNomme(nom); return a && [...rep.albums.values()].includes(a.id) ? a : null; };
 
 // ---------- Réglages et mot de passe ----------

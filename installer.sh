@@ -144,7 +144,7 @@ if ! grep -q SynchroPhotos $CADDY; then
   if ! systemctl reload caddy || ! curl -fsS --max-time 10 -o /dev/null http://127.0.0.1:$RELAIS/ping; then cat $T/caddy > $CADDY; systemctl reload caddy; fin "https remis comme avant"; fi
 fi
 
-# Essai de reconnaissance des personnes : un programme à part, la nuit, avec sa propre limite de mémoire et sans réseau. Un échec ici ne gêne rien d'autre.
+# Essai de reconnaissance des personnes : un programme à part, quand la Freebox est tranquille, avec sa propre limite de mémoire et sans réseau. Un échec ici ne gêne rien d'autre.
 VIS=$Z/opt/synchrophotos-visages; ETAT="$D/.synchro/visages"
 ORT="${SP_ORT:-https://registry.npmjs.org}"; ZOO="${SP_ZOO:-https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models}"
 prendre() { curl -fsSL --max-time 900 "$1" -o "$2" && [ "$(sha256sum "$2" | cut -d' ' -f1)" = "$3" ]; }
@@ -176,7 +176,7 @@ TimeoutStartSec=5h
 Nice=19
 IOSchedulingClass=idle
 CPUWeight=5
-CPUQuota=25%
+CPUQuota=50%
 MemoryHigh=300M
 MemoryMax=340M
 MemorySwapMax=0
@@ -196,9 +196,9 @@ ReadWritePaths="$ETAT"
 FIN
   cat > $T/visages.timer <<FIN
 [Unit]
-Description=SynchroPhotos : reconnaissance des personnes, la nuit
+Description=SynchroPhotos : reconnaissance des personnes, dès que la Freebox est tranquille
 [Timer]
-OnCalendar=*-*-* 01:30:00 Europe/Paris
+OnCalendar=*:07/20
 [Install]
 WantedBy=timers.target
 FIN
