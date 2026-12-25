@@ -338,6 +338,11 @@ test('albums contrôlés par l\'appli : validé si tout concorde, sinon la raiso
   const [o, q] = v([[U(2013, 5, 5, 9), 60, 10], [U(2013, 5, 22, 9), 61, 10]], '2013/06 - Grande balade | 60'); A.equal(o.etat, 'verifier'); A.equal(o.cause, 'autre'); const jours = [bornes(o), bornes({ M: o.M, i: o.autre[0], j: o.autre[1] })].map((b) => new Date(q[b[1] - 1].t).getUTCDate()).sort((x, y) => x - y); A.deepEqual(jours, [5, 22], 'les deux moments sont proposés');
   A.equal(v([[U(2013, 5, 15, 9), 60, 10]], '2013/06 - Grande balade')[0].cause, 'nombre');
 });
+test('albums classés par date de l\'événement', () => {
+  const w = {}; new Function('window', fs.readFileSync(path.join(__dirname, '..', 'docs', 'albums.js'), 'utf8'))(w); const m = w.refaire.moment, U = Date.UTC;
+  const l = [['1986 - Ancien'], ['12/2026 - Fête', U(2026, 11, 24)], ['2021/10 - Goûter', U(2010, 11, 16)], ['Sans date dans le nom', U(2019, 5, 1)], ['Fête 2015', U(2015, 11, 25)], ['2015/12 - Après', U(2015, 11, 28)], ['2021/10 - Balade', U(2021, 9, 20)]];
+  A.deepEqual(l.map(([n, t]) => [n, m(n, t)]).sort((a, b) => b[1] - a[1]).map((x) => x[0]), ['12/2026 - Fête', '2021/10 - Balade', '2021/10 - Goûter', 'Sans date dans le nom', '2015/12 - Après', 'Fête 2015', '1986 - Ancien']); A.equal(m('Tout neuf'), undefined);
+});
 test('noms de dossiers et de .zip : album ou simple rangement', () => {
   const { nomAlbum, albumZip, derniere } = require('../serveur/depot'), v = new Set(), J = 864e5, suite = Array.from({ length: 100 }, (_, n) => n * J + J); A.equal(derniere([...suite, 900 * J]), 100 * J); A.equal(derniere([...suite, 105 * J]), 105 * J); A.equal(derniere([5 * J, 900 * J]), 900 * J); A.equal(derniere([]), 0); for (const n of ['2015', '2015-08', '08 août 2015', 'Août 2015', '2015 août', 'Nouveau dossier (2)', 'Photos', 'Photos 3']) A.equal(nomAlbum(n), '', n); for (const n of ['Noël 2015', '2015-08-14 Fête', 'Corse']) A.equal(nomAlbum(n), n);
   for (const n of ['Photos-025bis.zip', '25bis.zip', 'Photos-025-2.zip', 'Photos 25 bis.zip', '26.zip']) A.equal(albumZip(n, v), '', n); A.equal(albumZip('Bistrot 2015-001.zip', v), 'Bistrot 2015');

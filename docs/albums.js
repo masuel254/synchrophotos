@@ -27,6 +27,12 @@
     if ((r = /^((?:19|20)\d\d)[/_.-](\d\d?)(?!\d)/.exec(nom))) return bon(+r[1], +r[2]); if ((r = /^(\d\d?)[/_.-]((?:19|20)\d\d)(?!\d)/.exec(nom))) return bon(+r[2], +r[1]);
     return (r = /^((?:19|20)\d\d)(?!\d)/.exec(nom)) ? { a: +r[1] } : {};
   }
+  // date d'un album pour le classer : celle du nom (« 2021/10 », « 12/2026 », « 1986 », « Noël 2015 »), précisée par ses photos ; sans date dans le nom, celle des photos
+  // dernier : date de la photo la plus récente de l'album, ou undefined
+  function moment(nom, dernier) {
+    let { a, m } = dateDe(nom), r; if (!a && (r = /(?:^|\D)((?:19|20)\d\d)(?!\d)/.exec(nom))) a = +r[1]; if (!a) return dernier;
+    const d = Date.UTC(a, m ? m - 1 : 0, 1), f = Date.UTC(m ? a : a + 1, m || 0, 1) - 1; return dernier === undefined ? d : Math.max(d, Math.min(f, dernier));
+  }
   const mots = (nom) => norme(nom).split(' ').filter((x) => x.length > 2 && !/^\d+$/.test(x) && !VIDES.has(x));
   // jours de fête : l'album doit contenir ce jour-là
   function fete(x) {
@@ -94,5 +100,5 @@
     const cause = p.mois < 0.5 ? 'mois' : !x.n ? 'nombre' : p.n < x.n - Math.max(2, x.n * 0.1) ? 'moins' : p.n > x.n + Math.max(2, x.n * trop) ? 'plus' : !seul ? 'autre' : !p.libre ? 'pris' : !p.preuve ? (o.lieu ? 'lieu' : 'bord') : '';
     return { ...p, cause, sur: cause ? 0 : 1, autre: seul || !autre ? null : [autre.i, autre.j] };
   }
-  dehors.refaire = { barres, lire, proposer, tailler, bornes, cle };
+  dehors.refaire = { moment, barres, lire, proposer, tailler, bornes, cle };
 })(typeof module === 'object' && module.exports ? module.exports : window);
