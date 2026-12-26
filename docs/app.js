@@ -565,7 +565,7 @@ const VI = { reste: 0, t: 0, debut: null };
 function ligneVignettes(r) {
   const tot = r.photos + r.videos, reste = Math.min(r.minis, tot), t = Date.now(); if (!tot) return ''; if (!VI.debut || reste > VI.reste || t - VI.t > 60000) VI.debut = { t, reste }; VI.reste = reste; VI.t = t;
   const d = VI.debut, n = d.reste - reste, temps = reste && t - d.t > 25000 && n >= 5 ? ', encore environ ' + delai((t - d.t) / n * reste) : '';
-  return reste ? ligne('horloge', 'Vignettes en préparation', nb(tot - reste) + ' prêtes sur ' + nb(tot) + temps, nb(reste) + ' à faire') : ligne('ok', 'Vignettes', r.paquet && r.paquet.reste ? 'Rangement pour les afficher plus vite, ' + nb(r.paquet.reste) + ' à ranger' : 'Toutes prêtes', r.paquet && r.paquet.ms ? nb(r.paquet.ms) + ' ms' : '');
+  return reste ? ligne('horloge', 'Vignettes en préparation', nb(tot - reste) + ' prêtes sur ' + nb(tot) + temps, nb(reste) + ' à faire') : ligne('ok', 'Vignettes', r.grandes ? nb(r.grandes) + ' grandes images à préparer' + (r.paquet && r.paquet.reste ? ', ' + nb(r.paquet.reste) + ' vignettes à ranger' : '') : r.paquet && r.paquet.reste ? 'Rangement pour les afficher plus vite, ' + nb(r.paquet.reste) + ' à ranger' : 'Toutes prêtes', r.paquet && r.paquet.ms ? nb(r.paquet.ms) + ' ms' : '');
 }
 async function reglages() {
   let r; try { r = await api('GET', 'reglages'); } catch (e) { return; } if (R.nom !== 'sauvegarde') return; const d = E.tri[0], s = r.dernier.raccourci;
@@ -692,7 +692,7 @@ async function miniatures(f, k) { // l'iPhone sait lire ses HEIC et ses vidéos 
   } finally { URL.revokeObjectURL(u); if (k === 'v' && s) { s.removeAttribute('src'); s.load(); } }
 }
 // Une version plus récente de l'appli est en ligne : elle se recharge toute seule, sauf au milieu de quelque chose. Une seule fois par version, pour ne jamais tourner en rond.
-const APPLI = '0.1.57'; let appliVue = 0;
+const APPLI = '0.1.58'; let appliVue = 0;
 async function rafraichirAppli() {
   if (Date.now() - appliVue < 60000) return; appliVue = Date.now(); let v; try { v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch (e) { return; } // sans réseau : plus tard
   if (!v || v === APPLI || sessionStorage.getItem('appli') === v || Q.actif || Z.actif || L || montage.ouvert() || !$('#feuille').hidden || S.ids.size || S.vers || S.mode) return;

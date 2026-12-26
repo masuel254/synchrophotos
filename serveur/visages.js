@@ -4,7 +4,7 @@
 // Modèles : YuNet (visages, licence MIT) et SFace (reconnaissance, Apache 2.0), du dépôt opencv_zoo. Moteur : onnxruntime (MIT).
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path'), { execFile } = require('child_process'), { coder } = require('./personnes');
-const QUOTA = 0.5, DELAI = 2 * 3600e3, ESSAIS = 12; // part du processeur accordée (la même que CPUQuota dans installer.sh) ; après une coupure, on attend deux heures ; au bout de douze de suite, on abandonne
+const QUOTA = 0.8, DELAI = 2 * 3600e3, ESSAIS = 12; // part du processeur accordée (la même que CPUQuota dans installer.sh) ; après une coupure, on attend deux heures ; au bout de douze de suite, on abandonne
 const COTE = 640, LU = 1280, SEUIL = 0.8, N = 112;
 // place des yeux, du nez et de la bouche dans un visage remis droit
 const REF = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
@@ -72,6 +72,7 @@ class Chercheur {
 }
 
 // ---------- Ce que l'on surveille ----------
+const PLEIN = 'Mémoire presque pleine : ';
 const lisible = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { return ''; } };
 const dispo = () => Math.round((+(/MemAvailable:\s+(\d+)/.exec(lisible('/proc/meminfo')) || [])[1] || 0) / 1024); // Mo encore libres dans la machine
 const groupe = () => '/sys/fs/cgroup' + ((/^0::(.*)$/m.exec(lisible('/proc/self/cgroup')) || [])[1] || '/introuvable');
@@ -103,7 +104,10 @@ async function analyser({ racine, moteur, duree = 4.75 * 3600e3, pause = 30000, 
   if (e.v !== 2) e = { v: 2, memoire: e.memoire, ms: e.ms, cpu: e.cpu, soucis: 0, nuits: 0 }; // l'essai sur 100 photos est fini : maintenant, toutes
   const sauver = (o) => { Object.assign(e, o, { tic: Date.now() }); const n = etatF + '.neuf'; fs.writeFileSync(n, JSON.stringify(e)); fs.renameSync(n, etatF); };
   const arreter = (raison) => { sauver({ etat: e.soucis >= ESSAIS ? 'abandon' : 'arret', raison, pause: false }); return e; };
-  const occupe = () => { try { return Date.now() - fs.statSync(path.join(dos, 'occupe')).mtimeMs < Math.max(90000, pause * 3); } catch (x) { return false; } };
+  const serre = (raison) => { e.soucis = Math.max(0, e.soucis - 1); sauver({ etat: 'attente', raison, apres: 0, pause: false }); return e; }; // mémoire prise par autre chose : rien d'anormal, on revient à la prochaine minuterie
+  const occupe = () => { try { return Date.now() - fs.statSync(path.join(dos, 'occupe')).mtimeMs < Math.max(50000, pause); } catch (x) { return false; } };
+  if (e.essai !== 2) Object.assign(e, { essai: 2, soucis: 0, apres: 0 }); // règles d'attente revues le 26/12/2026 : on repart sans les anciens abandons
+  for (let k = 0; k < 34 && occupe() && !consigne(dos).arret; k++) await dors(pause); // occupée au moment où la minuterie sonne : on guette le calme un quart d'heure, sans rien charger en mémoire
   const c0 = consigne(dos); if (c0.arret) return e; if (c0.t > (e.repris || 0)) Object.assign(e, { soucis: 0, apres: 0, repris: c0.t }); if (occupe() || e.apres > Date.now()) return e; rythme(e);
   if (e.soucis >= ESSAIS) { sauver({ etat: 'abandon', raison: e.raison || 'Interrompu ' + ESSAIS + ' fois de suite.' }); return e; } // coupé à chaque fois, par exemple par la limite de mémoire
   const vus = new Set(); let rates = 0, visages = 0, avec = 0;
@@ -115,22 +119,22 @@ async function analyser({ racine, moteur, duree = 4.75 * 3600e3, pause = 30000, 
   if (!ids.some((id) => fs.existsSync(image(id)))) return cale(); // leurs images d'écran ne sont pas encore faites
   const libre = dispo(); sauver(Object.assign({ etat: 'marche', raison: '', apres: Date.now() + DELAI, nuits: (e.nuits || 0) + 1, soucis: (e.soucis || 0) + 1, libreDepart: libre, libreMin: libre }, bilan()));
   process.once('SIGTERM', () => { e.apres = 0; e.soucis = Math.max(0, e.soucis - 1); arreter('Interrompu.'); process.exit(0); });
-  if (libre < minDepart) return arreter('Pas assez de mémoire libre : ' + libre + ' Mo.');
+  if (libre < minDepart) return serre('Pas assez de mémoire libre : ' + libre + ' Mo.');
   let cam = Infinity; for (let k = 0; k < 3; k++) { cam = Math.min(cam, cameras()); await dors(pause / 15); } sauver({ cameras: cam });
   if (vus.size) fs.appendFileSync(res, '\n'); // après une coupure, repartir sur une ligne propre
   let manque = 0, vu = 0; const garde = () => { // rend une raison d'arrêter, ou rien
-    const l = dispo(); if (l < e.libreMin) e.libreMin = l; if (l < minMarche) return 'Mémoire presque pleine : ' + l + ' Mo libres.';
+    const l = dispo(); if (l < e.libreMin) e.libreMin = l; if (l < minMarche) return PLEIN + l + ' Mo libres.';
     if (Date.now() - vu >= pause) { vu = Date.now(); if (consigne(dos).arret) return 'Arrêté par toi.'; manque = cameras() < cam ? manque + 1 : 0; if (manque >= 5) return 'Une caméra n\'enregistrait plus.'; } return '';
   };
-  const trop = () => Date.now() - debut > duree, c = chercheur || await Chercheur.ouvrir(moteur); let n = 0, note = 0;
+  const finir = (r) => (r.startsWith(PLEIN) ? serre(r) : arreter(r)), trop = () => Date.now() - debut > duree, c = chercheur || await Chercheur.ouvrir(moteur); let n = 0, note = 0;
   for (const id of ids) {
-    let r, k = 0; while (occupe() && !trop()) { if ((r = garde())) return arreter(r); if (++k > 20) return cale(); sauver({ pause: true }); await dors(pause); } // occupée depuis dix minutes : on rend la mémoire, la minuterie relancera
+    let r, k = 0; while (occupe() && !trop()) { if ((r = garde())) return finir(r); if (++k > 20) return cale(); sauver({ pause: true }); await dors(pause); } // occupée depuis dix minutes : on rend la mémoire, la minuterie relancera
     if (trop()) return cale(); // assez pour cette fois
-    if ((r = garde())) return arreter(r);
+    if ((r = garde())) return finir(r);
     const f = image(id); if (!fs.existsSync(f)) continue; // son image d'écran n'est pas encore faite : une autre fois
     const t = Date.now(), u = processeur(); const [nu, r0] = id.split('/'), ro = +r0 || undefined, d = ro && path.join(os.tmpdir(), 'visage-' + process.pid + '-d.jpg'); let o;
     try { if (ro) await new Promise((ok, ko) => execFile('vips', ['rot', f, d + '[Q=90]', 'd' + ro], { timeout: 120000 }, (x) => (x ? ko(new Error('image illisible')) : ok()))); o = { id: nu, ro, f: (await c.visages(d || f)).map((g) => Object.assign(g, { b: redresse(g.b, ro), v: coder(g.v) })) }; } catch (x) { o = { id: nu, ro, f: [], rate: 1 }; rates++; } finally { if (d) fs.rmSync(d, { force: true }); }
-    fs.appendFileSync(res, JSON.stringify(o) + '\n'); faits++; visages += o.f.length; if (o.f.length) avec++; const p = 1 / Math.min(200, ++n + (e.ms ? 20 : 0)); if (!o.rate) { e.ms = Math.round((e.ms || 0) * (1 - p) + (Date.now() - t) * p); e.cpu = Math.round((e.cpu || 0) * (1 - p) + (processeur() - u) * p); }
+    fs.appendFileSync(res, JSON.stringify(o) + '\n'); faits++; e.der = Date.now(); visages += o.f.length; if (o.f.length) avec++; const p = 1 / Math.min(200, ++n + (e.ms ? 20 : 0)); if (!o.rate) { e.ms = Math.round((e.ms || 0) * (1 - p) + (Date.now() - t) * p); e.cpu = Math.round((e.cpu || 0) * (1 - p) + (processeur() - u) * p); }
     if (Date.now() - note > pause / 6) { note = Date.now(); sauver(Object.assign({ pause: false, soucis: n >= 50 ? 0 : e.soucis, apres: n >= 50 ? 0 : e.apres }, bilan())); }
   }
   sauver(Object.assign({ etat: faits >= toutes.length ? 'fini' : 'attente', fin: Date.now(), pause: false, soucis: 0, apres: 0 }, bilan())); return e;

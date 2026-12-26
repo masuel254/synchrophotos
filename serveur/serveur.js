@@ -11,17 +11,19 @@ const ORIGINE = process.env.SP_ORIGINE || '', LIEN = process.env.SP_LIEN || ''; 
 const mag = new Magasin(RACINE), minis = new Minis(mag), imp = new Takeout(mag, minis, { reserve: RESERVE }), comp = new Comparer(mag, path.join(path.dirname(path.resolve(RACINE)), 'Photos')), suivi = new Suivi(mag.prive);
 minis.calme = () => suivi.repos() > 20e3; // pendant une copie de l'iPhone, seules les vignettes affichées à l'écran sont faites : le reste ralentirait la copie
 const rep = new Reprise(mag, minis, comp, { reserve: RESERVE, occupe: () => suivi.repos() < 60e3 || imp.actif || comp.actif, ecran: () => minis.presse.size > 0 });
-const paquet = mag.paquet = new Paquet(mag, { reserve: RESERVE }), lecture = { n: 0, ms: 0, t: 0 }; // lecture : temps moyen pour servir une vignette
-paquet.calme = () => suivi.repos() > 20e3 && Date.now() - lecture.t > 1500 && !minis.actif && !imp.actif && !rep.actif && !comp.actif && dep.actif !== 'rangement'; // ni copie, ni photos en train de défiler
+const MUET = +process.env.SP_MUET || 3 * 60e3, paquet = mag.paquet = new Paquet(mag, { reserve: RESERVE }), lecture = { n: 0, ms: 0, t: 0 }; // lecture : temps moyen pour servir une vignette
+paquet.calme = () => suivi.repos() > 20e3 && Date.now() - lecture.t > 1500 && !minis.file.length && !imp.actif && !rep.actif && !comp.actif && dep.actif !== 'rangement'; // ni copie, ni photos en train de défiler
 const dep = new Depot(mag, minis, { reserve: RESERVE, imports: imp.dossier, calme: +process.env.SP_DEPOT_CALME || undefined, occupe: () => suivi.repos() < 60e3 || imp.actif || !!rep.actif || comp.actif, ecran: () => minis.presse.size > 0 });
-const ctl = new (require('./controle').Controle)(mag, { occupe: () => suivi.repos() < 60e3 || Date.now() - lecture.t < 5e3 || imp.actif || !!rep.actif || comp.actif || dep.actif === 'rangement' || minis.presse.size > 0 }); // tous les fichiers relus une fois, au calme
+let visEnCours = false; const ctl = new (require('./controle').Controle)(mag, { occupe: () => suivi.repos() < 60e3 || Date.now() - lecture.t < 5e3 || imp.actif || !!rep.actif || comp.actif || dep.actif === 'rangement' || minis.presse.size > 0 || minis.grandes.length > 0 || visEnCours }); // tous les fichiers relus une fois, au calme, après les images d'écran et la recherche des visages
 // Visages (visages.js, un programme à part) : on lui dit d'attendre pendant un envoi, un rangement ou une visite dans l'appli, et on lit son bilan.
 const VIS = path.join(mag.prive, 'visages');
-setInterval(() => { if ((suivi.repos() < 5 * 60e3 || Date.now() - lecture.t < 60e3 || minis.actif || imp.actif || rep.actif || comp.actif || dep.actif === 'rangement') && fs.existsSync(VIS)) fs.writeFile(path.join(VIS, 'occupe'), '', () => {}); }, 20e3);
+// Les images d'écran qui se préparent ne la retiennent pas : après de gros dépôts, il y en a pour des heures, et les deux avancent ensemble.
+const retenue = () => (suivi.repos() < 60e3 ? 'des photos arrivent de l\'iPhone' : dep.actif === 'rangement' ? 'un dépôt Google est en train d\'être rangé' : imp.actif ? 'un import est en cours' : rep.actif || comp.actif ? 'l\'ancien dossier est en cours de lecture' : Date.now() - lecture.t < 30e3 || minis.presse.size > 0 ? 'des photos sont affichées dans l\'appli' : '');
+setInterval(() => { try { const f = path.join(VIS, 'etat.json'); visEnCours = Date.now() - fs.statSync(f).mtimeMs < 3 * 60e3 && JSON.parse(fs.readFileSync(f, 'utf8')).etat === 'marche'; } catch (e) { visEnCours = false; } if (retenue() && fs.existsSync(VIS)) fs.writeFile(path.join(VIS, 'occupe'), '', () => {}); }, 20e3);
 const consigne = () => { try { return JSON.parse(fs.readFileSync(path.join(VIS, 'consigne.json'), 'utf8')); } catch (e) { return {}; } };
 const { aVoir, rythme } = require('./visages');
 const pers = new (require('./personnes').Personnes)(mag, minis, { occupe: () => suivi.repos() < 60e3 || Date.now() - lecture.t < 1500 || minis.presse.size > 0 || dep.actif === 'rangement' });
-const visages = () => { try { const e = JSON.parse(fs.readFileSync(path.join(VIS, 'etat.json'), 'utf8')); delete e.ids; delete e.detail; e.age = Date.now() - (e.tic || 0); e.stop = !!consigne().arret; { e.v = 2; rythme(e); e.faits = e.faits || 0; e.total = 0; for (const i of mag.items.values()) if (i.m !== 2 && aVoir(i)) e.total++; e.total = Math.max(e.total, e.faits); if (e.etat === 'fini' && e.total > e.faits) e.etat = 'attente'; } return e; } // le total compte aussi les photos arrivées depuis la dernière nuit
+const visages = () => { try { const e = JSON.parse(fs.readFileSync(path.join(VIS, 'etat.json'), 'utf8')); delete e.ids; delete e.detail; e.age = Date.now() - (e.tic || 0); e.vu = e.der ? Date.now() - e.der : null; e.cause = retenue(); e.images = 0; e.stop = !!consigne().arret; { e.v = 2; rythme(e); e.faits = e.faits || 0; e.total = 0; for (const i of mag.items.values()) if (i.m !== 2 && aVoir(i)) { e.total++; if (!i.m || i.mp) e.images++; } e.total = Math.max(e.total, e.faits); if (e.etat === 'fini' && e.total > e.faits) e.etat = 'attente'; } return e; } // le total compte aussi les photos arrivées depuis la dernière nuit
   catch (e) { return null; } };
 setInterval(() => { if (!pers.occupe()) pers.tic(); }, 60e3).unref(); // les visages trouvés dans la journée sont regroupés et découpés au calme, avant que l'on ouvre la page
 imp.ancien = (nom) => { const a = mag.albumNomme(nom); return a && [...rep.albums.values()].includes(a.id) ? a : null; };
@@ -137,7 +139,8 @@ async function api(req, res, u, p) {
     suivi.debutEnvoi(); let bilan = null; const t0 = Date.now(), mes = {}; try {
     place(+req.headers['content-length'] || 0);
     const tmp = path.join(mag.tmp, 'rac-' + alea(9)), ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase(); let n;
-    try { n = await ecrireFlux(req, tmp, 0, MAX, mes); mes.recu = Date.now(); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+    req.setTimeout(MUET, () => req.destroy(new Error('envoi muet'))); // un iPhone verrouillé en plein envoi peut laisser la connexion ouverte sans plus rien envoyer : tout le reste attendrait
+    try { n = await ecrireFlux(req, tmp, 0, MAX, mes); mes.recu = Date.now(); req.setTimeout(0); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
     if (req.headers['content-length'] && n !== +req.headers['content-length']) { fs.rmSync(tmp, { force: true }); throw new Refus(400, 'envoi coupé'); }
     const ext = Object.entries({ '.heic': 'image/heic', '.jpg': 'image/jpeg', '.png': 'image/png', '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.gif': 'image/gif' }).find((x) => x[1] === ct);
     const vrai = signature(tmp) || (ext && ext[0]) || ''; let f = nom || 'photo'; if (!meta.type(f)) f += vrai || '.jpg';
@@ -226,7 +229,7 @@ async function api(req, res, u, p) {
     if (e.neuve !== e.ici) maj.demander(); return oui(await maj.etat());
   }
   if (p === 'suivi' && M === 'GET') return oui(suivi.resume());
-  if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0, x = 0, vd = 0, ill = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) { vd++; continue; } if (i.x) { x++; continue; } if (i.m === 2) ill++; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ corbeille: x, versions: vd, illisibles: ill, photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif && minis.vus.size > minis.file.length ? 1 : 0), paquet: { reste: paquet.actif ? paquet.reste : 0, ms: lecture.n > 9 ? Math.round(lecture.ms) : 0 }, dernier: R.dernier || {}, cle: R.cle, version: VERSION, visages: visages(), controle: (({ liste, ...x }) => x)(ctl.resume()) }); }
+  if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0, x = 0, vd = 0, ill = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) { vd++; continue; } if (i.x) { x++; continue; } if (i.m === 2) ill++; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ corbeille: x, versions: vd, illisibles: ill, photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif && minis.vus.size > minis.file.length ? 1 : 0), grandes: minis.grandes.length, paquet: { reste: paquet.actif ? paquet.reste : 0, ms: lecture.n > 9 ? Math.round(lecture.ms) : 0 }, dernier: R.dernier || {}, cle: R.cle, version: VERSION, visages: visages(), controle: (({ liste, ...x }) => x)(ctl.resume()) }); }
   if (p === 'cle' && M === 'POST') { R.cle = alea(24); sauverR(); return oui({ cle: R.cle }); }
   throw new Refus(404, 'inconnu');
 }
