@@ -693,7 +693,7 @@ async function miniatures(f, k) { // l'iPhone sait lire ses HEIC et ses vidéos 
 }
 // Une version plus récente de l'appli est en ligne : elle se recharge toute seule, sauf au milieu de quelque chose. Une seule fois par version, pour ne jamais tourner en rond.
 const REFAIRE = false; // « Refaire mes albums Google » : retiré du menu le 26/12/2026, le propriétaire a fini. « true » le remet, la page est toujours là.
-const APPLI = '0.1.59'; let appliVue = 0;
+const APPLI = '0.1.60'; let appliVue = 0;
 async function rafraichirAppli() {
   if (Date.now() - appliVue < 60000) return; appliVue = Date.now(); let v; try { v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch (e) { return; } // sans réseau : plus tard
   if (!v || v === APPLI || sessionStorage.getItem('appli') === v || Q.actif || Z.actif || L || montage.ouvert() || !$('#feuille').hidden || S.ids.size || S.vers || S.mode) return;

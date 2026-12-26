@@ -115,8 +115,8 @@ class Personnes {
     const l = [], seuls = []; let visages = 0; for (const g of this.groupes.values()) { const v = this.vue(g); if (!v.n) continue; visages += v.n; if (v.n > 1 || v.nom) l.push(v); else seuls.push(v); }
     l.sort((a, b) => (b.nom ? 1 : 0) - (a.nom ? 1 : 0) || b.n - a.n); return { rev: this.rev, groupes: l, seuls: seuls.slice(0, 400), nSeuls: seuls.length, visages, photos: this.photos.size, range: this.actif };
   }
-  un(id) {
-    const g = this.groupes.get(+id); if (!g) return null; const l = g.l.filter((k) => this.vive(this.p[k])), proches = [];
+  un(id, visage) {
+    const g = this.chez(id, visage); if (!g) return null; const l = g.l.filter((k) => this.vive(this.p[k])), proches = [];
     if (l.length) for (const h of this.groupes.values()) { if (h === g || !h.l.length || h.cache) continue; const s = cos(this.moyen(g), this.moyen(h)); if (s >= PEUT) proches.push([s + (h.nom && !g.nom ? 1 : 0), h]); } // une personne déjà nommée est proposée en premier
     const bons = []; for (const [, h] of proches.sort((a, b) => b[0] - a[0]).slice(0, 40)) if (bons.length < 6 && this.possible(g, h) && this.ids(h).length) bons.push(h);
     return Object.assign(this.vue(g), { visages: l.map((k) => ({ id: this.p[k], v: this.nommer(k) })), proches: bons.map((h) => this.vue(h)), connus: g.nom ? undefined : this.connus(g) });
@@ -127,12 +127,23 @@ class Personnes {
     return l;
   }
   visage(nom) { const m = /^([0-9a-f]{20})-([0-9]{1,3})$/.exec(nom), l = m && this.photos.get(m[1]); return l ? l.find((k) => this.w[k].r === +m[2]) : undefined; }
+  // un groupe a pu rejoindre un autre pendant que sa page était ouverte : un de ses visages dit où il est maintenant
+  chez(id, visage) { const g = this.groupes.get(+id); if (g || !visage) return g; const k = this.visage(String(visage)); return k === undefined ? undefined : this.groupes.get(this.g[k]); }
+  // La réponse vaut pour les visages que l'on avait sous les yeux (« vus »), jamais pour ceux qui les ont rejoints sous un autre prénom.
+  vise(o) {
+    const g = this.groupes.get(+o.id), avant = cle(o.etait || ''); if (g && (o.etait === undefined || cle(g.nom || '') === avant)) return { g };
+    if (!Array.isArray(o.vus)) return { g: g || (Array.isArray(o.visages) ? this.chez(0, o.visages[0]) : undefined) };
+    const l = o.vus.slice(0, 5000).map((x) => this.visage(String(x))).filter((k) => k !== undefined), ou = [...new Set(l.map((k) => this.g[k]))], d = ou.length === 1 ? this.groupes.get(ou[0]) : undefined; if (!l.length) return {};
+    if (d && ((o.action === 'reunir' && d === this.chez(o.avec, o.avecV)) || (o.action === 'nom' && d.nom && cle(d.nom) === cle(o.nom || '')))) return { g: d, deja: true }; // déjà rangé tout seul au bon endroit
+    if (d && cle(d.nom || '') === avant) return { g: d };
+    const r = this.creer(); for (const k of l) { const a = this.groupes.get(this.g[k]); if (a && a.couv === this.p[k] + ':' + this.w[k].r) delete a.couv; this.oter(k); this.mettre(k, r); this.noter(k); } return { g: r };
+  }
   agir(o) {
-    const g = this.groupes.get(+o.id); if (!g) return null; let r = g;
+    const { g, deja } = this.vise(o); if (!g) return null; if (deja) return g; let r = g;
     if (o.action === 'nom') { // le même prénom qu'un autre groupe : c'est la même personne
       const nom = String(o.nom || '').replace(/\s+/g, ' ').trim().slice(0, 60); if (!nom) delete g.nom; else { const h = [...this.groupes.values()].find((x) => x !== g && x.nom && cle(x.nom) === cle(nom)); if (h) { this.fondre(h, g); r = h; } else g.nom = nom; }
-    } else if (o.action === 'reunir') { const h = this.groupes.get(+o.avec); if (!h || h === g) return null; if (h.nom && !g.nom) { this.fondre(h, g); r = h; } else this.fondre(g, h); }
-    else if (o.action === 'differents') { const h = this.groupes.get(+o.avec); if (!h || h === g) return null; if (o.annuler) [[g, h], [h, g]].forEach(([a, b]) => { a.non = (a.non || []).filter((x) => x !== b.id); }); else g.non = [...new Set([...(g.non || []), h.id])]; }
+    } else if (o.action === 'reunir') { const h = this.chez(o.avec, o.avecV); if (!h || (g.nom && h.nom && h !== g && cle(g.nom) !== cle(h.nom))) return null; if (h === g) return g; if (h.nom && !g.nom) { this.fondre(h, g); r = h; } else this.fondre(g, h); }
+    else if (o.action === 'differents') { const h = this.chez(o.avec, o.avecV); if (!h || h === g) return null; if (o.annuler) [[g, h], [h, g]].forEach(([a, b]) => { a.non = (a.non || []).filter((x) => x !== b.id); }); else g.non = [...new Set([...(g.non || []), h.id])]; }
     else if (o.action === 'detacher') { // « Annuler » juste après une réunion : ces visages reforment leur groupe
       const l = (Array.isArray(o.visages) ? o.visages : []).slice(0, 50000).map((x) => this.visage(String(x))).filter((k) => k !== undefined && this.g[k] === g.id); if (!l.length || l.length >= g.l.length) return null;
       r = this.creer(); for (const k of l) { if (g.couv === this.p[k] + ':' + this.w[k].r) g.couv = undefined; this.oter(k); this.mettre(k, r); this.noter(k); }

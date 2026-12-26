@@ -216,7 +216,7 @@ async function api(req, res, u, p) {
   if (p === 'fichiers' && M === 'GET') return oui(dep.fichiers(u.searchParams.get('q'))); // cherche un nom, photos cachées et corbeille comprises
   if (p === 'controle' && M === 'GET') return oui(ctl.resume());
   if (p === 'personnes' && M === 'GET') { pers.tic(); return oui(Object.assign(pers.liste(), { nuit: visages() })); }
-  if ((m = /^personnes\/([0-9]{1,9})$/.exec(p)) && M === 'GET') { const g = pers.un(m[1]); if (!g) throw new Refus(404, 'Ce groupe n\'existe plus.'); return oui({ groupe: g }); }
+  if ((m = /^personnes\/([0-9]{1,9})$/.exec(p)) && M === 'GET') { const g = pers.un(m[1], u.searchParams.get('v')); if (!g) throw new Refus(404, 'Ce groupe n\'existe plus.'); return oui({ groupe: g }); }
   if (p === 'personnes' && M === 'POST') {
     const o = await lireJson(req); if (o.action === 'analyse') { fs.mkdirSync(VIS, { recursive: true }); fs.writeFileSync(path.join(VIS, 'consigne.json'), JSON.stringify({ arret: !!o.arret, t: Date.now() })); return oui({ nuit: visages() }); }
     const g = pers.agir(o); return oui({ groupe: g ? pers.vue(g) : null });
