@@ -5,7 +5,7 @@
 const fs = require('fs'), path = require('path'), image = require('./image'), plein = image.plein;
 const lancer = async (c, a) => (await image.lancer(c, a)) !== null, MOTEUR = 2; // à augmenter quand on sait lire plus de photos : les échecs sont alors repris
 class Minis {
-  constructor(mag) { this.mag = mag; this.file = []; this.vus = new Set(); this.presse = new Set(); this.grandes = []; this.enG = new Map(); this.actif = false; this.calme = () => true; }
+  constructor(mag) { this.mag = mag; this.file = []; this.vus = new Set(); this.presse = new Set(); this.grandes = []; this.enG = new Map(); this.actif = false; this.calme = () => true; this.partage = false; } // « partage » : la recherche des visages travaille, on lui laisse la moitié du temps
   manquantes() { for (const i of this.mag.items.values()) if (i.mp && !i.z) this.grandes.push(i.id); else if (!i.z && !i.vd && (!i.m || (i.m === 2 && (i.me || 1) < MOTEUR))) this.demander(i.id); this.tourner(); }
   // photos affichées à l'écran : avant toutes les autres, dans l'ordre de l'écran
   devant(ids) {
@@ -17,7 +17,7 @@ class Minis {
   async tourner() {
     if (this.actif) return; this.actif = true;
     while (this.file.length || this.grandes.length) {
-      if (!this.file.length) { if (!this.calme()) { await new Promise((r) => setTimeout(r, 500)); continue; } const g = this.mag.items.get(this.grandes.shift()); if (g && g.mp && !g.z) { await this.grande(g).catch((e) => console.error('Miniature impossible :', g.id, e.message)); await new Promise((r) => setTimeout(r, 20)); } continue; }
+      if (!this.file.length) { if (!this.calme()) { await new Promise((r) => setTimeout(r, 500)); continue; } const g = this.mag.items.get(this.grandes.shift()), t = Date.now(); if (g && g.mp && !g.z) { await this.grande(g).catch((e) => console.error('Miniature impossible :', g.id, e.message)); await new Promise((r) => setTimeout(r, this.partage ? Math.min(5000, Date.now() - t) : 20)); } continue; }
       if (!this.presse.has(this.file[0]) && !this.calme()) { await new Promise((r) => setTimeout(r, 500)); continue; }
       const id = this.file.shift(), i = this.mag.items.get(id);
       if (i && !i.z && i.m !== 1) { try { await this.faire(i); } catch (e) { console.error('Miniature impossible :', id, e.message); } await new Promise((r) => setTimeout(r, 20)); }

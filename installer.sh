@@ -175,7 +175,7 @@ ExecStart=/usr/bin/node --max-old-space-size=120 /opt/synchrophotos/serveur/visa
 TimeoutStartSec=5h
 Nice=19
 IOSchedulingClass=idle
-CPUWeight=5
+CPUWeight=20
 CPUQuota=80%
 MemoryHigh=300M
 MemoryMax=340M
