@@ -421,3 +421,15 @@ test('appli ouverte depuis GitHub : jeton, clé de vue limitée aux images, autr
   A.equal((await fetch(B + 'o/' + i.id + '?t=' + s.vue)).status, 200); A.equal((await fetch(B + 'o/' + i.id + '?t=' + s.jeton)).status, 401); A.equal((await fetch(B + 'api/liste?t=' + s.vue)).status, 401); A.equal((await fetch(B + 'api/liste', { headers: { 'x-jeton': s.vue } })).status, 401);
   A.equal((await fetch(B + 'api/liste', { method: 'OPTIONS', headers: O })).status, 204); await fetch(B + 'api/deconnexion', { method: 'POST', headers: { ...O, 'x-jeton': s.jeton } }); A.equal((await fetch(B + 'o/' + i.id + '?t=' + s.vue)).status, 401);
 });
+
+test('diaporama : photos réparties sur les mois, sans rafale ni photo retirée', () => {
+  const DI = new Function('SD', 'capture', 'addEventListener', 'document', fs.readFileSync(path.join(__dirname, '../docs/diapo.js'), 'utf8') + ';return DI')(-1, (i) => /capture/.test(i.n), () => {}, { addEventListener() {} });
+  A.ok(DI.bonne({ k: 'p', m: 1, t: 5, n: 'IMG_1.HEIC' })); for (const x of [{ k: 'v' }, { n: 'capture.jpg' }, { n: 'dessin.png' }, { t: -1 }, { x: 1 }, { m: 0 }]) A.ok(!DI.bonne({ k: 'p', m: 1, t: 5, n: 'IMG_1.HEIC', ...x }));
+  // une année où les vacances de juillet comptent 1 500 photos, avec des rafales
+  const l = []; for (let m = 0; m < 12; m++) for (let k = 0, v = m === 6 ? 1500 : 60; k < v; k++) l.push({ id: 'i' + l.length, n: 'IMG_' + k + '.HEIC', ap: 'x', t: Date.UTC(2025, m, 1 + Math.floor(k * 27 / v), 9 + k % 9, 0, k % 60) });
+  const g = l[200]; g.f = 1; const r = DI.choisir(l, new Map(), new Set(), 0, 60), mois = new Set(r.map((i) => new Date(i.t).getUTCMonth()));
+  A.equal(mois.size, 12); A.ok(r.length >= 50 && r.length <= 70, String(r.length)); A.ok(r.includes(g), 'la photo favorite est prise'); A.equal(new Set(r).size, r.length);
+  A.ok(r.filter((i) => new Date(i.t).getUTCMonth() === 6).length < 25); r.forEach((i, k) => { if (k) A.ok(i.t - r[k - 1].t >= 60e3, 'pas deux photos de la même rafale'); });
+  const autre = DI.choisir(l, new Map(), new Set(), 1, 60, new Set(r.map((i) => i.id))); A.ok(autre.filter((i) => !r.includes(i)).length > 40, 'd\'autres photos');
+  A.equal(DI.choisir(l.slice(0, 1), new Map(), new Set(), 0, 60).length, 1);
+});
