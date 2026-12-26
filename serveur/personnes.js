@@ -78,7 +78,7 @@ class Personnes {
   }
   noter(k) { const o = this.range[this.p[k]] = this.range[this.p[k]] || {}; o[this.w[k].r] = this.g[k]; }
   // deux groupes qui se ressemblent beaucoup n'en font qu'un, sauf s'ils ont deux prénoms, si on a dit non, ou s'ils sont souvent côte à côte sur les photos
-  possible(a, b) { if ((a.nom && b.nom && cle(a.nom) !== cle(b.nom)) || (a.non || []).includes(b.id) || (b.non || []).includes(a.id) || !!a.cache !== !!b.cache) return false; const s = new Set(a.l.map((k) => this.p[k])); let n = 0; for (const k of b.l) if (s.has(this.p[k])) n++; return n <= Math.min(a.l.length, b.l.length) * 0.05; }
+  possible(a, b) { if ((a.nom && b.nom && cle(a.nom) !== cle(b.nom)) || (a.non || []).includes(b.id) || (b.non || []).includes(a.id) || (!!a.cache !== !!b.cache && (a.nom || b.nom))) return false; const s = new Set(a.l.map((k) => this.p[k])); let n = 0; for (const k of b.l) if (s.has(this.p[k])) n++; return n <= Math.min(a.l.length, b.l.length) * 0.05; }
   async reunir() {
     for (let tour = 0; tour < 5; tour++) {
       const G = [...this.groupes.values()].filter((g) => g.l.length > 1).sort((a, b) => b.l.length - a.l.length); let t = Date.now(), bouge = false;
@@ -90,7 +90,8 @@ class Personnes {
     }
   }
   fondre(a, b) { // b rejoint a ; le prénom et les refus sont gardés
-    if (!a.nom && b.nom) a.nom = b.nom; if (!a.couv && b.couv) a.couv = b.couv; a.non = [...new Set([...(a.non || []), ...(b.non || [])])].filter((x) => x !== a.id && x !== b.id);
+    if (!a.nom && b.nom) a.nom = b.nom; if (!a.couv && b.couv) a.couv = b.couv; if (b.cache && !a.nom) a.cache = 1; // le même inconnu, retrouvé sur d'autres photos : la question n'est pas reposée
+    a.non = [...new Set([...(a.non || []), ...(b.non || [])])].filter((x) => x !== a.id && x !== b.id);
     for (const g of this.groupes.values()) if (g.non && g.non.includes(b.id)) g.non = [...new Set(g.non.map((x) => (x === b.id ? a.id : x)))].filter((x) => x !== g.id);
     for (const c in this.non) if (this.non[c].includes(b.id)) this.non[c] = this.non[c].map((x) => (x === b.id ? a.id : x));
     for (const k of b.l) { this.mettre(k, a); this.noter(k); } this.groupes.delete(b.id);
@@ -112,7 +113,7 @@ class Personnes {
   nommer(k) { return this.p[k] + '-' + this.w[k].r; }
   vue(g) { const l = this.ids(g); return { id: g.id, nom: g.nom || '', cache: g.cache ? 1 : 0, n: l.length, tete: this.tete(g) }; }
   liste() {
-    const l = [], seuls = []; let visages = 0; for (const g of this.groupes.values()) { const v = this.vue(g); if (!v.n) continue; visages += v.n; if (v.n > 1 || v.nom) l.push(v); else seuls.push(v); }
+    const l = [], seuls = []; let visages = 0; for (const g of this.groupes.values()) { const v = this.vue(g); if (!v.n) continue; visages += v.n; if (v.n > 1 || v.nom || v.cache) l.push(v); else seuls.push(v); }
     l.sort((a, b) => (b.nom ? 1 : 0) - (a.nom ? 1 : 0) || b.n - a.n); return { rev: this.rev, groupes: l, seuls: seuls.slice(0, 400), nSeuls: seuls.length, visages, photos: this.photos.size, range: this.actif };
   }
   un(id, visage) {
@@ -141,7 +142,7 @@ class Personnes {
   agir(o) {
     const { g, deja } = this.vise(o); if (!g) return null; if (deja) return g; let r = g;
     if (o.action === 'nom') { // le même prénom qu'un autre groupe : c'est la même personne
-      const nom = String(o.nom || '').replace(/\s+/g, ' ').trim().slice(0, 60); if (!nom) delete g.nom; else { const h = [...this.groupes.values()].find((x) => x !== g && x.nom && cle(x.nom) === cle(nom)); if (h) { this.fondre(h, g); r = h; } else g.nom = nom; }
+      const nom = String(o.nom || '').replace(/\s+/g, ' ').trim().slice(0, 60); if (!nom) delete g.nom; else { const h = [...this.groupes.values()].find((x) => x !== g && x.nom && cle(x.nom) === cle(nom)); if (h) { this.fondre(h, g); r = h; } else { if (!g.nom) delete g.cache; g.nom = nom; } } // un inconnu à qui l'on donne un prénom redevient visible
     } else if (o.action === 'reunir') { const h = this.chez(o.avec, o.avecV); if (!h || (g.nom && h.nom && h !== g && cle(g.nom) !== cle(h.nom))) return null; if (h === g) return g; if (h.nom && !g.nom) { this.fondre(h, g); r = h; } else this.fondre(g, h); }
     else if (o.action === 'differents') { const h = this.chez(o.avec, o.avecV); if (!h || h === g) return null; if (o.annuler) [[g, h], [h, g]].forEach(([a, b]) => { a.non = (a.non || []).filter((x) => x !== b.id); }); else g.non = [...new Set([...(g.non || []), h.id])]; }
     else if (o.action === 'detacher') { // « Annuler » juste après une réunion : ces visages reforment leur groupe
