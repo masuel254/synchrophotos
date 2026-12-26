@@ -131,7 +131,7 @@ class Magasin {
     } catch (e) { console.error('Versions :', e.message); } // en cas de souci, les deux photos restent affichées
     return { item: it, propre: it, nouveau: true };
   }
-  lieu(i, la, lo) { i.la = la; i.lo = lo; const l = lieux.chercher(la, lo); if (l) { i.v = l.v; i.c = l.c; } }
+  lieu(i, la, lo, nom) { i.la = la; i.lo = lo; const l = (nom && lieux.nommee(nom, la, lo)) || lieux.chercher(la, lo); if (l) { i.v = l.v; i.c = l.c; } else if (nom !== undefined) { delete i.v; delete i.c; } }
   async placer(tmp, dos, nom, s, h) {
     fs.mkdirSync(path.join(this.racine, dos), { recursive: true });
     const e = path.extname(nom), b = nom.slice(0, nom.length - e.length);
