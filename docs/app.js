@@ -43,7 +43,28 @@ function absorber(l) {
 let tG; const garder = () => { clearTimeout(tG); tG = setTimeout(() => bd('readwrite', (s) => s.put({ rev: E.rev, items: [...E.items.values()], albums: [...E.albums.values()] }, 'liste')).catch(() => {}), 1500); };
 let enSync = null;
 function sync() { return (enSync = enSync || (async () => { try { const l = await api('GET', 'liste?depuis=' + E.rev); if (l.rev < E.rev) { E.items.clear(); E.albums.clear(); absorber(await api('GET', 'liste')); garder(); rafraichir(); } else if (l.items.length || l.albums.length) { absorber(l); garder(); rafraichir(); } } finally { enSync = null; } })()); }
-const mini = (i, t = 's') => sens(media('m/' + i.id + '/' + t), i), imgde = (i) => (i.m === 1 ? `<img src="${mini(i)}" alt="" loading="lazy" decoding="async">` : `<span class="att"${i.m ? '' : ` data-att="${i.id}"`}>${ic(i.k === 'v' ? 'video' : 'image')}</span>`);
+// Les images de Collections et des souvenirs sont aussi gardées sur l'iPhone : elles s'affichent dès l'ouverture, sans attendre la Freebox.
+const GI = {
+  m: new Map(), NOM: 'vignettes-1', MAX: 150, file: [], actif: false,
+  cle(u) { const x = /(?:^|\/)(m\/[0-9a-f]{20}(?:\/s|-[0-9]{1,3}\/v))(?:$|\?(.*))/.exec(u || ''), ro = x && /(?:^|&)ro=(\d+)/.exec(x[2] || ''); return x ? x[1] + (ro ? '-' + ro[1] : '') : ''; },
+  de: (u) => GI.m.get(GI.cle(u)) || u,
+  async ouvrir() {
+    try { const c = await caches.open(GI.NOM); for (const q of await c.keys()) { const r = await c.match(q); if (r) GI.m.set(new URL(q.url).searchParams.get('i'), URL.createObjectURL(await r.blob())); } } catch (e) { return; /* pas de place, ou navigation privée */ }
+    $$('#vue img').forEach((i) => { const b = !i.complete && GI.m.get(GI.cle(i.getAttribute('src'))); if (b) i.src = b; });
+  },
+  noter(u) { const k = GI.cle(u); if (!k || GI.m.has(k) || GI.file.some((x) => x[0] === k) || !window.caches) return; GI.file.push([k, u]); if (!GI.actif) { GI.actif = true; setTimeout(GI.ranger, 1500); } },
+  async ranger() { // après l'affichage, une par une ; l'image vient de la mémoire du navigateur
+    try {
+      const c = await caches.open(GI.NOM); while (GI.file.length) { const [k, u] = GI.file.shift(), r = await fetch(u, { cache: 'force-cache' }); if (!r.ok) continue; const b = await r.blob(); if (b.size < 200) continue; await c.put('./?i=' + encodeURIComponent(k), new Response(b, { headers: { 'Content-Type': 'image/jpeg' } })); GI.m.set(k, URL.createObjectURL(b)); }
+      const l = await c.keys(); for (const q of l.slice(0, Math.max(0, l.length - GI.MAX))) { await c.delete(q); GI.m.delete(new URL(q.url).searchParams.get('i')); }
+    } catch (e) { GI.file = []; /* une autre fois */ } finally { GI.actif = false; }
+  },
+  vider: () => (window.caches ? caches.delete(GI.NOM).catch(() => {}) : null),
+};
+document.addEventListener('load', (e) => { const i = e.target; if (i.tagName === 'IMG' && i.closest('.rang')) GI.noter(i.getAttribute('src')); }, true);
+// une couverture qui n'est pas arrivée est redemandée toute seule (la grille et les visages ont déjà leur propre règle)
+document.addEventListener('error', (e) => { const i = e.target; if (i.tagName !== 'IMG' || i.classList.contains('visage') || !i.closest('.vign,.souvenir,.mois,.ligne') || !GI.cle(i.getAttribute('src'))) return; const n = +i.dataset.n || 0, u = i.getAttribute('src'); if (n > 5) return; i.dataset.n = n + 1; setTimeout(() => { if (i.isConnected && i.getAttribute('src') === u) { i.removeAttribute('src'); i.src = u; } }, 1500 * 2 ** n); }, true);
+const mini = (i, t = 's') => sens(media('m/' + i.id + '/' + t), i), imgde = (i) => (i.m === 1 ? `<img src="${GI.de(mini(i))}" alt="" loading="lazy" decoding="async">` : `<span class="att"${i.m ? '' : ` data-att="${i.id}"`}>${ic(i.k === 'v' ? 'video' : 'image')}</span>`);
 const albumItems = (a) => a.ids.map((x) => E.items.get(x)).filter((i) => i && !i.x).sort((x, y) => x.t - y.t);
 const couv = (a) => { const l = albumItems(a); return (a.c && l.find((i) => i.id === a.c)) || l[0]; };
 // du plus récent au plus ancien, d'après la date de l'événement ; un album tout neuf, sans date ni photo, reste en tête
@@ -648,7 +669,7 @@ async function reglages() {
   let r; try { r = await api('GET', 'reglages'); } catch (e) { return; } if (R.nom !== 'sauvegarde') return; const d = E.tri[0], s = r.dernier.raccourci;
   $('#rg').innerHTML = `<div class="lignes">${ligne('horloge', 'Photo la plus récente', d ? quand(d.t, dateJour) : 'Aucune photo')}${ligne('lune', 'Envoi du soir', s ? 'Dernier : ' + new Date(s.t).toLocaleString('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit' }) : 'À régler dans l\'app Raccourcis', s ? pl(s.n, 'photo') : '', 'data-va="raccourci"')}${REFAIRE ? ligne('collec', 'Refaire mes albums Google', 'Avec les photos déjà là', '', 'data-va="refaire"') : ''}${ligne('dossier', 'Déposer mes photos Google', 'Petit à petit, et savoir où reprendre', '', 'data-va="depot"')}${ligne('disque', 'Disque de la Freebox', oct(r.libre) + ' libres', oct(r.octets))}${ligne('image', pl(r.photos, 'photo') + ', ' + pl(r.videos, 'vidéo'), [r.live ? pl(r.live, 'séquence Live Photo gardée', 'séquences Live Photo gardées') : '', r.versions ? pl(r.versions, 'autre version gardée', 'autres versions gardées') : '', r.corbeille ? nb(r.corbeille) + ' à la corbeille' : '', r.illisibles ? nb(r.illisibles) + ' sans aperçu, original gardé' : ''].filter(Boolean).join(', '))}${ligneVignettes(r)}${ligneControle(r.controle)}${PE.ligne(r.visages)}${ligneMaj()}${ligne('sortir', 'Se déconnecter', '', '', 'id="dx"')}</div>`; dessinMaj();
   if ($('#ctl')) $('#ctl').onclick = () => voirControle().catch((x) => dire(x.message));
-  if ($('#vis')) $('#vis').onclick = () => PE.bilan(r.visages); $('#dx').onclick = () => confirmer('Se déconnecter ?', 'Tes photos restent sur la Freebox.', 'Se déconnecter', async () => { await api('POST', 'deconnexion', {}); E.items.clear(); E.albums.clear(); E.rev = 0; E.tri = []; if (LOIN) { A = { a: A.a }; garderA(); } await bd('readwrite', (x) => x.clear()).catch(() => {}); location.reload(); });
+  if ($('#vis')) $('#vis').onclick = () => PE.bilan(r.visages); $('#dx').onclick = () => confirmer('Se déconnecter ?', 'Tes photos restent sur la Freebox.', 'Se déconnecter', async () => { await api('POST', 'deconnexion', {}); E.items.clear(); E.albums.clear(); E.rev = 0; E.tri = []; if (LOIN) { A = { a: A.a }; garderA(); } await bd('readwrite', (x) => x.clear()).catch(() => {}); await GI.vider(); location.reload(); });
 }
 
 // ---------- Poignée de défilement rapide ----------
@@ -770,7 +791,7 @@ async function miniatures(f, k) { // l'iPhone sait lire ses HEIC et ses vidéos 
 }
 // Une version plus récente de l'appli est en ligne : elle se recharge toute seule, sauf au milieu de quelque chose. Une seule fois par version, pour ne jamais tourner en rond.
 const REFAIRE = false; // « Refaire mes albums Google » : retiré du menu le 26/12/2026, le propriétaire a fini. « true » le remet, la page est toujours là.
-const APPLI = '0.1.65'; let appliVue = 0;
+const APPLI = '0.1.66'; let appliVue = 0;
 async function rafraichirAppli() {
   if (Date.now() - appliVue < 60000) return; appliVue = Date.now(); let v; try { v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch (e) { return; } // sans réseau : plus tard
   if (!v || v === APPLI || sessionStorage.getItem('appli') === v || Q.actif || Z.actif || L || montage.ouvert() || !$('#feuille').hidden || S.ids.size || S.vers || S.mode) return;
@@ -791,8 +812,10 @@ async function entree(etat) {
 }
 async function demarrer() {
   if (LOIN && !A.a) return ecranAdresse();
-  try { const g = await bd('readonly', (s) => s.get('liste')); if (g) { absorber(g); E.pret = true; } } catch (e) { /* premier lancement */ } let et; try { et = await api('GET', 'etat', undefined, { libre: true }); } catch (e) { if (E.pret) { route(); dire(e.message); } else V.innerHTML = vide('nuage', 'Freebox injoignable', e.message, '<p style="margin-top:20px"><button class="bouton" id="re">Réessayer</button></p>' + (LOIN ? '<p style="margin-top:10px"><button class="bouton clair" id="ra2">Changer l\'adresse</button></p>' : '')); if ($('#ra2')) $('#ra2').onclick = () => ecranAdresse(); if ($('#re')) $('#re').onclick = () => location.reload(); return; }
-  if (!et.connecte) return entree(et); route(); try { await sync(); if (!E.pret) { E.pret = true; rafraichir(); } } catch (e) { if (e.statut !== 401) dire(e.message); }
+  try { const g = await bd('readonly', (s) => s.get('liste')); if (g) { absorber(g); E.pret = true; } } catch (e) { /* premier lancement */ }
+  const vu = GI.ouvrir(), deja = E.pret && (!LOIN || !!A.j); if (deja) { await Promise.race([vu, new Promise((ok) => setTimeout(ok, 250))]); route(); } // ce que l'iPhone connaît déjà s'affiche tout de suite, avant la réponse de la Freebox
+  let et; try { et = await api('GET', 'etat', undefined, { libre: true }); } catch (e) { if (E.pret) { if (!deja) route(); dire(e.message); } else V.innerHTML = vide('nuage', 'Freebox injoignable', e.message, '<p style="margin-top:20px"><button class="bouton" id="re">Réessayer</button></p>' + (LOIN ? '<p style="margin-top:10px"><button class="bouton clair" id="ra2">Changer l\'adresse</button></p>' : '')); if ($('#ra2')) $('#ra2').onclick = () => ecranAdresse(); if ($('#re')) $('#re').onclick = () => location.reload(); return; }
+  if (!et.connecte) return entree(et); if (!deja) route(); try { await sync(); if (!E.pret) { E.pret = true; rafraichir(); } } catch (e) { if (e.statut !== 401) dire(e.message); }
 }
 rafraichirAppli(); if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 setInterval(() => { if (document.visibilityState === 'visible' && E.pret && R.vu && !Q.actif) sync().catch(() => {}); }, 60000);

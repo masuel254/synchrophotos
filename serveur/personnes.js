@@ -5,7 +5,7 @@
 const fs = require('fs'), fsp = require('fs/promises'), path = require('path'), image = require('./image');
 const DIM = 128, ECH = 300, NET = 30; // 128 nombres par visage, gardés sur un octet ; sous 30 points de large, un visage est trop flou pour être comparé
 const SEUIL = 0.55, REUNIR = 0.65, PEUT = 0.4; // ressemblance pour entrer dans un groupe, pour réunir deux groupes tout seul, pour poser la question
-const respire = () => new Promise((r) => setTimeout(r, 4));
+const TRANCHE = 12, respire = () => new Promise((r) => setTimeout(r, 12)); // jamais plus de quelques centièmes de seconde d'affilée : les images demandées par l'iPhone passent entre deux tranches
 const coder = (v) => Buffer.from(Int8Array.from(v, (x) => Math.max(-127, Math.min(127, Math.round(x * ECH)))).buffer).toString('base64');
 const decoder = (v) => { if (typeof v !== 'string') v = coder(v); const b = Buffer.from(v, 'base64'); return new Int8Array(b.buffer, b.byteOffset, b.length); };
 const cle = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -19,15 +19,15 @@ function taille(f) {
 class Personnes {
   constructor(mag, minis, { occupe = () => false } = {}) {
     Object.assign(this, { mag, minis, occupe }); this.dos = path.join(mag.prive, 'visages'); this.res = path.join(this.dos, 'essai.jsonl'); this.f = path.join(this.dos, 'personnes.json');
-    this.lu = 0; this.lues = new Set(); this.photos = new Map(); this.V = new Int8Array(DIM * 256); this.n = 0; this.w = []; this.g = []; this.p = []; this.groupes = new Map(); this.suite = 1; this.range = {}; this.non = {}; this.actif = false; this.neufs = 0; this.rev = 0; this.file = new Map(); this.avance = []; this.rates = new Set();
+    this.lu = 0; this.lues = new Set(); this.photos = new Map(); this.V = new Int8Array(DIM * 256); this.n = 0; this.w = []; this.g = []; this.p = []; this.groupes = new Map(); this.suite = 1; this.range = {}; this.non = {}; this.actif = false; this.neufs = 0; this.rev = 0; this.file = new Map(); this.avance = []; this.rates = new Set(); this.coupes = null;
     try { const o = JSON.parse(fs.readFileSync(this.f, 'utf8')); this.suite = o.suite; this.range = o.range; this.non = o.non || {}; for (const g of o.groupes) this.groupes.set(g.id, Object.assign(g, { l: [], s: new Float64Array(DIM) })); }
     catch (e) { if (e.code !== 'ENOENT') { console.error('Personnes illisibles, mises de côté :', e.message); try { fs.renameSync(this.f, this.f + '.' + Date.now()); } catch (x) { /* disque absent */ } } this.groupes.clear(); this.range = {}; this.non = {}; this.suite = 1; }
   }
   // photo encore visible : ni corbeille, ni effacée, ni autre version d'une photo
   vive(id) { const i = this.mag.items.get(id); return !!i && !i.z && !i.x && !i.vd; }
   vect(k) { return this.V.subarray(k * DIM, k * DIM + DIM); }
-  mettre(k, g) { this.g[k] = g.id; g.l.push(k); const v = this.vect(k); for (let j = 0; j < DIM; j++) g.s[j] += v[j]; g.u = null; }
-  oter(k) { const g = this.groupes.get(this.g[k]); if (!g) return; g.l = g.l.filter((x) => x !== k); const v = this.vect(k); for (let j = 0; j < DIM; j++) g.s[j] -= v[j]; g.u = null; this.g[k] = 0; if (!g.l.length && !g.nom) this.groupes.delete(g.id); }
+  mettre(k, g) { g.nf = true; this.g[k] = g.id; g.l.push(k); const v = this.vect(k); for (let j = 0; j < DIM; j++) g.s[j] += v[j]; g.u = null; }
+  oter(k) { const g = this.groupes.get(this.g[k]); if (!g) return; g.nf = true; g.l = g.l.filter((x) => x !== k); const v = this.vect(k); for (let j = 0; j < DIM; j++) g.s[j] -= v[j]; g.u = null; this.g[k] = 0; if (!g.l.length && !g.nom) this.groupes.delete(g.id); }
   creer() { const g = { id: this.suite++, l: [], s: new Float64Array(DIM) }; this.groupes.set(g.id, g); return g; }
   moyen(g) { if (!g.u) { const n = Math.hypot(...g.s) || 1; g.u = Float32Array.from(g.s, (x) => x / n); } return g.u; }
   ids(g) { const s = new Set(); for (const k of g.l) if (this.vive(this.p[k])) s.add(this.p[k]); return [...s]; }
@@ -71,20 +71,22 @@ class Personnes {
     try {
       await this.lire(); let t = Date.now(), faits = 0;
       const l = []; for (let k = 0; k < this.n; k++) if (!this.g[k] && this.vive(this.p[k])) l.push(k); l.sort((a, b) => this.w[b].c - this.w[a].c); // les visages les plus nets d'abord
-      for (const k of l) { if (this.g[k]) continue; const [m] = this.proches(k); this.mettre(k, m && m[0] >= SEUIL ? m[1] : this.creer()); this.noter(k); faits++; if (Date.now() - t > 25) { await respire(); while (this.occupe()) await new Promise((r) => setTimeout(r, 1000)); t = Date.now(); } }
+      for (const k of l) { if (this.g[k]) continue; const [m] = this.proches(k); this.mettre(k, m && m[0] >= SEUIL ? m[1] : this.creer()); this.noter(k); faits++; if (Date.now() - t > TRANCHE) { await this.souffler(); t = Date.now(); } }
       if (faits) { await this.reunir(); this.rev++; this.sauver(); }
-      if (faits || !this.pret) { this.pret = true; this.preparer(); }
+      if (faits || !this.pret) { this.pret = true; await this.preparer(); }
     } catch (e) { console.error('Personnes :', e.code || e.message); } finally { this.actif = false; }
   }
+  async souffler() { await respire(); while (this.occupe()) await new Promise((r) => setTimeout(r, 1000)); }
   noter(k) { const o = this.range[this.p[k]] = this.range[this.p[k]] || {}; o[this.w[k].r] = this.g[k]; }
   // deux groupes qui se ressemblent beaucoup n'en font qu'un, sauf s'ils ont deux prénoms, si on a dit non, ou s'ils sont souvent côte à côte sur les photos
   possible(a, b) { if ((a.nom && b.nom && cle(a.nom) !== cle(b.nom)) || (a.non || []).includes(b.id) || (b.non || []).includes(a.id) || (!!a.cache !== !!b.cache && (a.nom || b.nom))) return false; const s = new Set(a.l.map((k) => this.p[k])); let n = 0; for (const k of b.l) if (s.has(this.p[k])) n++; return n <= Math.min(a.l.length, b.l.length) * 0.05; }
+  // Seuls les groupes qui ont changé (« nf ») sont comparés aux autres : le reste l'a déjà été.
   async reunir() {
     for (let tour = 0; tour < 5; tour++) {
-      const G = [...this.groupes.values()].filter((g) => g.l.length > 1).sort((a, b) => b.l.length - a.l.length); let t = Date.now(), bouge = false;
-      for (let x = 0; x < G.length; x++) for (let y = x + 1; y < G.length; y++) {
-        const a = G[x], b = G[y]; if (!this.groupes.has(a.id)) break; if (!this.groupes.has(b.id)) continue;
-        if (cos(this.moyen(a), this.moyen(b)) >= REUNIR && this.possible(a, b)) { this.fondre(a, b); bouge = true; } if (Date.now() - t > 25) { await respire(); t = Date.now(); }
+      const G = [...this.groupes.values()].filter((g) => g.l.length > 1).sort((a, b) => b.l.length - a.l.length); let t = Date.now(), bouge = false; const neufs = []; G.forEach((g, n) => { if (g.nf) neufs.push(n); g.nf = false; }); const N = new Set(neufs), tous = G.map((g, n) => n);
+      for (let x = 0; x < G.length; x++) for (const y of N.has(x) ? tous : neufs) {
+        if (y === x || (N.has(x) && N.has(y) && y < x)) continue; const a = G[Math.min(x, y)], b = G[Math.max(x, y)]; if (!this.groupes.has(G[x].id)) break; if (!this.groupes.has(G[y].id)) continue;
+        if (cos(this.moyen(a), this.moyen(b)) >= REUNIR && this.possible(a, b)) { this.fondre(a, b); bouge = true; } if (Date.now() - t > TRANCHE) { await this.souffler(); t = Date.now(); }
       }
       if (!bouge) return;
     }
@@ -97,18 +99,21 @@ class Personnes {
     for (const k of b.l) { this.mettre(k, a); this.noter(k); } this.groupes.delete(b.id);
   }
   sauver() {
-    clearTimeout(this.ts); this.ts = setTimeout(() => this.ecrire(), 1500);
+    clearTimeout(this.ts); this.ts = setTimeout(() => this.ecrire(true), 1500);
   }
-  ecrire() {
+  // « plusTard » : l'écriture se fait sans faire attendre les images ; une écriture plus récente la remplace
+  ecrire(plusTard) {
     clearTimeout(this.ts); this.ts = null; if (!fs.existsSync(path.join(this.mag.prive, 'disque'))) return;
-    const o = { suite: this.suite, groupes: [...this.groupes.values()].map((g) => ({ id: g.id, nom: g.nom, cache: g.cache, non: g.non && g.non.length ? g.non : undefined, couv: g.couv })), non: this.non, range: this.range }, n = this.f + '.neuf';
+    const o = { suite: this.suite, groupes: [...this.groupes.values()].map((g) => ({ id: g.id, nom: g.nom, cache: g.cache, non: g.non && g.non.length ? g.non : undefined, couv: g.couv })), non: this.non, range: this.range }, n = this.f + '.neuf', no = this.no = (this.no || 0) + 1;
+    if (plusTard) { this.ecrit = true; const m = this.f + '.neuf' + no; return (async () => { try { await fsp.mkdir(this.dos, { recursive: true }); await fsp.writeFile(m, JSON.stringify(o), { mode: 0o600 }); if (this.no === no) fs.renameSync(m, this.f); else await fsp.rm(m, { force: true }); } catch (e) { console.error('Personnes non enregistrées :', e.code || e.message); } finally { if (this.no === no) this.ecrit = false; } })(); }
     try { fs.mkdirSync(this.dos, { recursive: true }); fs.writeFileSync(n, JSON.stringify(o), { mode: 0o600 }); fs.renameSync(n, this.f); } catch (e) { console.error('Personnes non enregistrées :', e.code || e.message); }
   }
 
   // ---------- Pour l'appli ----------
   tete(g) { // le visage qui représente le groupe : choisi, sinon net et proche des autres
-    const l = g.l.filter((k) => this.vive(this.p[k])); if (!l.length) return null; const c = g.couv ? l.find((k) => this.p[k] + ':' + this.w[k].r === g.couv) : undefined; if (c !== undefined) return this.nommer(c);
-    const u = this.moyen(g); let m = l[0], v = -1; for (const k of l) { const s = cos(this.vect(k), u) / ECH + Math.min(this.w[k].c, 160) / 400; if (s > v) { v = s; m = k; } } return this.nommer(m);
+    const T = g.tt; if (T && T.u && T.u === g.u && T.c === g.couv && this.vive(this.p[T.k])) return this.nommer(T.k); // déjà choisi, rien n'a changé
+    const l = g.l.filter((k) => this.vive(this.p[k])); if (!l.length) return null; const c = g.couv ? l.find((k) => this.p[k] + ':' + this.w[k].r === g.couv) : undefined; const u = this.moyen(g); if (c !== undefined) { g.tt = { u, c: g.couv, k: c }; return this.nommer(c); }
+    let m = l[0], v = -1; for (const k of l) { const s = cos(this.vect(k), u) / ECH + Math.min(this.w[k].c, 160) / 400; if (s > v) { v = s; m = k; } } g.tt = { u, c: g.couv, k: m }; return this.nommer(m);
   }
   nommer(k) { return this.p[k] + '-' + this.w[k].r; }
   vue(g) { const l = this.ids(g); return { id: g.id, nom: g.nom || '', cache: g.cache ? 1 : 0, n: l.length, tete: this.tete(g) }; }
@@ -144,7 +149,7 @@ class Personnes {
     if (o.action === 'nom') { // le même prénom qu'un autre groupe : c'est la même personne
       const nom = String(o.nom || '').replace(/\s+/g, ' ').trim().slice(0, 60); if (!nom) delete g.nom; else { const h = [...this.groupes.values()].find((x) => x !== g && x.nom && cle(x.nom) === cle(nom)); if (h) { this.fondre(h, g); r = h; } else { if (!g.nom) delete g.cache; g.nom = nom; } } // un inconnu à qui l'on donne un prénom redevient visible
     } else if (o.action === 'reunir') { const h = this.chez(o.avec, o.avecV); if (!h || (g.nom && h.nom && h !== g && cle(g.nom) !== cle(h.nom))) return null; if (h === g) return g; if (h.nom && !g.nom) { this.fondre(h, g); r = h; } else this.fondre(g, h); }
-    else if (o.action === 'differents') { const h = this.chez(o.avec, o.avecV); if (!h || h === g) return null; if (o.annuler) [[g, h], [h, g]].forEach(([a, b]) => { a.non = (a.non || []).filter((x) => x !== b.id); }); else g.non = [...new Set([...(g.non || []), h.id])]; }
+    else if (o.action === 'differents') { const h = this.chez(o.avec, o.avecV); if (!h || h === g) return null; if (o.annuler) [[g, h], [h, g]].forEach(([a, b]) => { a.non = (a.non || []).filter((x) => x !== b.id); a.nf = true; }); else g.non = [...new Set([...(g.non || []), h.id])]; }
     else if (o.action === 'detacher') { // « Annuler » juste après une réunion : ces visages reforment leur groupe
       const l = (Array.isArray(o.visages) ? o.visages : []).slice(0, 50000).map((x) => this.visage(String(x))).filter((k) => k !== undefined && this.g[k] === g.id); if (!l.length || l.length >= g.l.length) return null;
       r = this.creer(); for (const k of l) { if (g.couv === this.p[k] + ':' + this.w[k].r) g.couv = undefined; this.oter(k); this.mettre(k, r); this.noter(k); }
@@ -159,7 +164,7 @@ class Personnes {
   // celles d'une page déjà quittée sont oubliées, et les visages que l'appli va montrer sont préparés d'avance quand la file est vide.
   chemin(nom) { return path.join(this.dos, 'tetes', nom.slice(0, 2), nom + '.jpg'); }
   decoupe(nom, parti) {
-    const k = this.visage(nom), f = this.chemin(nom); if (k === undefined) return Promise.resolve(null); if (image.plein(f)) return Promise.resolve(f);
+    const k = this.visage(nom), f = this.chemin(nom); if (k === undefined) return Promise.resolve(null); if (this.coupes ? this.coupes.has(nom) : image.plein(f)) return Promise.resolve(f);
     return new Promise((ok) => {
       const d = this.file.get(nom) || { k, f, l: [] }; this.file.delete(nom); this.file.set(nom, d); d.l.push(ok); // remise en fin de file, d'où l'on sert
       if (this.reveil) this.reveil(); if (parti) parti(() => { d.l = d.l.filter((x) => x !== ok); if (!d.l.length && this.file.get(nom) === d) this.file.delete(nom); ok(null); }); this.servir();
@@ -170,16 +175,26 @@ class Personnes {
     try {
       for (;;) {
         const nom = [...this.file.keys()].pop();
-        if (nom) { const d = this.file.get(nom); this.file.delete(nom); const bon = await this.couper(d.k, d.f).catch(() => false); d.l.forEach((ok) => ok(bon ? d.f : null)); continue; }
-        const v = this.avance.shift(); if (!v) break; if (image.plein(this.chemin(v)) || this.rates.has(v)) continue; const k = this.visage(v); if (k === undefined) continue;
-        if (this.occupe()) { this.avance.unshift(v); await new Promise((r) => { this.reveil = r; setTimeout(r, 2000); }); continue; } if (!await this.couper(k, this.chemin(v)).catch(() => false)) this.rates.add(v); await new Promise((r) => setTimeout(r, 50));
+        if (nom) { const d = this.file.get(nom); this.file.delete(nom); const bon = await this.couper(d.k, d.f).catch(() => false); if (bon && this.coupes) this.coupes.add(nom); d.l.forEach((ok) => ok(bon ? d.f : null)); continue; }
+        const v = this.avance.shift(); if (!v) break; if (this.coupes.has(v) || this.rates.has(v)) continue; const k = this.visage(v); if (k === undefined) continue;
+        if (this.occupe()) { this.avance.unshift(v); await new Promise((r) => { this.reveil = r; setTimeout(r, 2000); }); continue; } if (await this.couper(k, this.chemin(v)).catch(() => false)) this.coupes.add(v); else this.rates.add(v); await new Promise((r) => setTimeout(r, 50));
       }
     } finally { this.sert = false; }
   }
-  preparer() { // les portraits des groupes d'abord, puis les premiers visages de chaque page
-    const l = this.liste(), t = (k) => (this.mag.items.get(this.p[k]) || {}).t || 0, s = new Set([...l.groupes, ...l.seuls].map((g) => g.tete));
-    for (const v of l.groupes) this.groupes.get(v.id).l.filter((k) => this.vive(this.p[k])).sort((a, b) => t(b) - t(a)).slice(0, 60).forEach((k) => s.add(this.nommer(k)));
-    this.avance = [...s].filter((v) => v && !this.rates.has(v) && !image.plein(this.chemin(v))); this.servir();
+  // Les visages déjà découpés, lus une seule fois, dossier par dossier. Demander chacun au disque de la Freebox arrêtait tout le serveur pendant ce temps, chaque minute.
+  async inventaire() {
+    const s = new Set(), d = path.join(this.dos, 'tetes'); let l = []; try { l = await fsp.readdir(d); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    for (const x of l) for (const n of await fsp.readdir(path.join(d, x)).catch(() => [])) if (/^[0-9a-f]{20}-[0-9]{1,3}\.jpg$/.test(n)) s.add(n.slice(0, -4)); this.coupes = s;
+  }
+  async preparer() { // les portraits des groupes d'abord, puis les premiers visages de chaque page
+    if (!this.coupes) await this.inventaire(); const l = [], tm = (k) => (this.mag.items.get(this.p[k]) || {}).t || 0, s = new Set(); let t = Date.now();
+    for (const g of [...this.groupes.values()]) {
+      const v = g.l.filter((k) => this.vive(this.p[k])); if (!v.length) continue; const seul = v.length < 2 && !g.nom && !g.cache; // un visage vu une seule fois n'a que son portrait
+      l.push({ nom: g.nom ? 1 : 0, n: v.length, tete: this.tete(g), v: seul ? [] : v.map((k) => [tm(k), k]).sort((a, b) => b[0] - a[0]).slice(0, 60).map((x) => this.nommer(x[1])) });
+      if (Date.now() - t > TRANCHE) { await this.souffler(); t = Date.now(); }
+    }
+    l.sort((a, b) => b.nom - a.nom || b.n - a.n); l.forEach((g) => s.add(g.tete)); l.forEach((g) => g.v.forEach((x) => s.add(x)));
+    this.avance = [...s].filter((v) => v && !this.rates.has(v) && !this.coupes.has(v)); this.servir();
   }
   async couper(k, f) {
     const i = this.mag.items.get(this.p[k]); if (!i || i.z) return false; if (i.mp) await this.minis.grande(i).catch(() => {});

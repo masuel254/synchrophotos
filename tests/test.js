@@ -435,3 +435,13 @@ test('diaporama : photos réparties sur les mois, sans rafale ni photo retirée'
   const autre = DI.choisir(l, new Map(), new Set(), 1, 60, new Set(r.map((i) => i.id))); A.ok(autre.filter((i) => !r.includes(i)).length > 40, 'd\'autres photos');
   A.equal(DI.choisir(l.slice(0, 1), new Map(), new Set(), 0, 60).length, 1);
 });
+
+test('visages : le rangement ne demande pas chaque fichier au disque, et le choix écrit en arrière-plan est retrouvé', async () => {
+  const { Personnes, coder } = require('../serveur/personnes'), d = path.join(SRC, 'pers-vite'), V = path.join(d, 'visages'), N = 60; fs.mkdirSync(V, { recursive: true }); fs.writeFileSync(path.join(d, 'disque'), '');
+  const id = (n) => 'd' + String(n).padStart(19, '0'), items = new Map(), dir = (q) => { const v = Array.from({ length: 128 }, (_, j) => (((q * 7919 + j * 104729 + q * j * j * 31) % 97) - 48)), n = Math.hypot(...v); return coder(v.map((x) => x / n)); };
+  let l = ''; for (let n = 0; n < N; n++) { items.set(id(n), { id: id(n), t: n, m: 1, k: 'p' }); l += JSON.stringify({ id: id(n), f: [{ s: 0.9, b: [0.1, 0.1, 0.2, 0.2], c: 90, v: dir(n % 6) }] }) + '\n'; const t = path.join(V, 'tetes', id(n).slice(0, 2)); fs.mkdirSync(t, { recursive: true }); if (n) fs.writeFileSync(path.join(t, id(n) + '-0.jpg'), Buffer.alloc(300)); } fs.writeFileSync(path.join(V, 'essai.jsonl'), l);
+  const p = new Personnes({ prive: d, items, tmp: d }, {}), coupes = []; p.couper = async (k) => { coupes.push(p.nommer(k)); return true; }; const vrai = fs.statSync; let demandes = 0; fs.statSync = (...a) => { demandes++; return vrai(...a); };
+  try { await p.tic(); await new Promise((r) => setTimeout(r, 200)); A.equal(await p.decoupe(id(5) + '-0'), p.chemin(id(5) + '-0')); } finally { fs.statSync = vrai; }
+  A.equal(demandes, 0); A.deepEqual(coupes, [id(0) + '-0'], 'seul celui qui manque est découpé'); A.equal(p.liste().groupes.length, 6);
+  const g = p.liste().groupes[0]; p.agir({ id: g.id, action: 'nom', nom: 'Zoé' }); clearTimeout(p.ts); await p.ecrire(true); A.equal(p.ecrit, false); const q = new Personnes({ prive: d, items, tmp: d }, {}); q.couper = p.couper; await q.tic(); A.equal(q.un(g.id).nom, 'Zoé'); A.equal(q.un(g.id).n, 10); A.deepEqual(fs.readdirSync(V).filter((x) => x.includes('.neuf')), []); clearTimeout(q.ts);
+});

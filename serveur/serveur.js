@@ -1,6 +1,7 @@
 // SynchroPhotos : petit serveur installé à la maison, à côté du disque de la Freebox. Aucun module à installer (Node 18 ou plus).
 // Caddy fait le HTTPS devant. Rien n'est lisible sans mot de passe, sauf l'appli elle-même (vide).
 'use strict';
+if (!process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = 8; // lectures du disque en même temps : un travail de fond ne doit pas occuper toutes les places
 const http = require('http'), fs = require('fs'), fsp = require('fs/promises'), path = require('path'), crypto = require('crypto'), zlib = require('zlib');
 const { Magasin } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), { Comparer } = require('./comparer'), { Reprise } = require('./reprise'), { Suivi } = require('./suivi'), { Paquet } = require('./paquet'), { Depot } = require('./depot'), { Maj, CALME } = require('./maj'), meta = require('./meta');
 
@@ -9,7 +10,7 @@ const ADRESSE = process.env.SP_ADRESSE || '', APPLI = [path.join(__dirname, '..'
 if (!RACINE || !fs.existsSync(path.join(RACINE, '.synchro', 'disque'))) { console.error('Disque de la Freebox absent : on attend.'); process.exit(1); } // jamais d'écriture à côté du disque
 const ORIGINE = process.env.SP_ORIGINE || '', LIEN = process.env.SP_LIEN || ''; // l'appli publiée sur GitHub : seule autre page autorisée à parler à ce serveur
 const mag = new Magasin(RACINE), minis = new Minis(mag), imp = new Takeout(mag, minis, { reserve: RESERVE }), comp = new Comparer(mag, path.join(path.dirname(path.resolve(RACINE)), 'Photos')), suivi = new Suivi(mag.prive);
-minis.calme = () => suivi.repos() > 20e3; // pendant une copie de l'iPhone, seules les vignettes affichées à l'écran sont faites : le reste ralentirait la copie
+minis.regarde = () => Date.now() - lecture.t < 3000; minis.calme = () => suivi.repos() > 20e3; // pendant une copie de l'iPhone, seules les vignettes affichées à l'écran sont faites : le reste ralentirait la copie
 const rep = new Reprise(mag, minis, comp, { reserve: RESERVE, occupe: () => suivi.repos() < 60e3 || imp.actif || comp.actif, ecran: () => minis.presse.size > 0 });
 const MUET = +process.env.SP_MUET || 3 * 60e3, paquet = mag.paquet = new Paquet(mag, { reserve: RESERVE }), lecture = { n: 0, ms: 0, t: 0 }; // lecture : temps moyen pour servir une vignette
 paquet.calme = () => suivi.repos() > 20e3 && Date.now() - lecture.t > 1500 && !minis.file.length && !imp.actif && !rep.actif && !comp.actif && dep.actif !== 'rangement'; // ni copie, ni photos en train de défiler
@@ -22,7 +23,7 @@ const retenue = () => (suivi.repos() < 60e3 ? 'des photos arrivent de l\'iPhone'
 setInterval(() => { minis.partage = visEnCours; try { const f = path.join(VIS, 'etat.json'); visEnCours = Date.now() - fs.statSync(f).mtimeMs < 3 * 60e3 && JSON.parse(fs.readFileSync(f, 'utf8')).etat === 'marche'; } catch (e) { visEnCours = false; } if (retenue() && fs.existsSync(VIS)) fs.writeFile(path.join(VIS, 'occupe'), '', () => {}); }, 20e3);
 const consigne = () => { try { return JSON.parse(fs.readFileSync(path.join(VIS, 'consigne.json'), 'utf8')); } catch (e) { return {}; } };
 const { aVoir, rythme } = require('./visages');
-const pers = new (require('./personnes').Personnes)(mag, minis, { occupe: () => suivi.repos() < 60e3 || Date.now() - lecture.t < 1500 || minis.presse.size > 0 || dep.actif === 'rangement' });
+const pers = new (require('./personnes').Personnes)(mag, minis, { occupe: () => suivi.repos() < 60e3 || Date.now() - lecture.t < 3000 || minis.presse.size > 0 || dep.actif === 'rangement' });
 const visages = () => { try { const e = JSON.parse(fs.readFileSync(path.join(VIS, 'etat.json'), 'utf8')); delete e.ids; delete e.detail; e.age = Date.now() - (e.tic || 0); e.vu = e.der ? Date.now() - e.der : null; e.cause = retenue(); e.images = 0; e.stop = !!consigne().arret; { e.v = 2; rythme(e); e.faits = e.faits || 0; e.total = 0; for (const i of mag.items.values()) if (i.m !== 2 && aVoir(i)) { e.total++; if (!i.m || i.mp) e.images++; } e.total = Math.max(e.total, e.faits); if (e.etat === 'fini' && e.total > e.faits) e.etat = 'attente'; } return e; } // le total compte aussi les photos arrivées depuis la dernière nuit
   catch (e) { return null; } };
 setInterval(() => { if (!pers.occupe()) pers.tic(); }, 60e3).unref(); // les visages trouvés dans la journée sont regroupés et découpés au calme, avant que l'on ouvre la page
@@ -247,12 +248,13 @@ const serveur = http.createServer(async (req, res) => {
     if (p === BASE) { res.writeHead(301, { Location: BASE + '/' }); return res.end(); }
     if (!p.startsWith(BASE + '/')) throw new Refus(404, 'inconnu'); p = p.slice(BASE.length + 1);
     if (ORIGINE && /^(api|m|o)\//.test(p)) { res.setHeader('Access-Control-Allow-Origin', ORIGINE); res.setHeader('Vary', 'Origin'); if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, PUT', 'Access-Control-Allow-Headers': 'x-sp, x-jeton, content-type', 'Access-Control-Max-Age': '86400' }); return res.end(); } }
+    if (/^(m|o)\/|^api\/(liste|albums)/.test(p)) lecture.t = Date.now(); // quelqu'un regarde : le travail de fond attend quelques secondes
     if (p.startsWith('api/')) return await api(req, res, u, p.slice(4));
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new Refus(405, 'non');
     let m;
     if ((m = /^m\/([0-9a-f]{20}-[0-9]{1,3})\/v$/.exec(p))) { // un visage
       if (!peutVoir(req, u)) throw new Refus(401, 'connexion nécessaire'); const i = mag.items.get(m[1].slice(0, 20)); if (!i || i.z) throw new Refus(404, 'inconnue');
-      let f = await pers.decoupe(m[1], (f2) => res.on('close', f2)); if (f && tour(u, i)) f = await minis.pivotee(i, f, tour(u, i)); if (res.destroyed) return; if (!f) throw new Refus(404, 'pas encore prête'); return fichier(req, res, f, await fsp.stat(f), { 'Cache-Control': 'private, max-age=31536000, immutable' });
+      const couper = () => pers.decoupe(m[1], (f2) => res.on('close', f2)); let f = await couper(); if (f && !await fsp.stat(f).then((s) => s.size > 200, () => false)) { if (pers.coupes) pers.coupes.delete(m[1]); f = await couper(); } if (f && tour(u, i)) f = await minis.pivotee(i, f, tour(u, i)); if (res.destroyed) return; if (!f) throw new Refus(404, 'pas encore prête'); return fichier(req, res, f, await fsp.stat(f), { 'Cache-Control': 'private, max-age=31536000, immutable' });
     }
     if ((m = /^m\/([0-9a-f]{20})\/(s|m)$/.exec(p)) || (m = /^o\/([0-9a-f]{20})$/.exec(p))) {
       if (!peutVoir(req, u)) throw new Refus(401, 'connexion nécessaire'); const i = mag.items.get(m[1]); if (!i || i.z) throw new Refus(404, 'inconnue');
@@ -278,4 +280,4 @@ serveur.requestTimeout = 0; serveur.headersTimeout = 60000; serveur.keepAliveTim
 serveur.listen(PORT, '127.0.0.1', () => { console.log('SynchroPhotos ' + VERSION + ' : ' + mag.items.size + ' éléments, port ' + PORT); menage(); setTimeout(() => minis.manquantes(), 5000); });
 setTimeout(() => paquet.remplir(), 20e3); setInterval(() => paquet.remplir(), 10 * 60e3); setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setInterval(() => rep.tic(), 60e3); setInterval(() => dep.tic(), Math.min(15e3, dep.calme)); setTimeout(() => rep.tic(), 15e3); setInterval(() => maj.tic(), 10e3); setTimeout(() => imp.tic(), 10e3); setTimeout(() => pers.tic(), 8e3); setInterval(() => pers.tic(), 5 * 60e3); setInterval(() => ctl.tic(), +process.env.SP_CONTROLE || 60e3);
 // mise à jour : on laisse finir les photos en cours d'envoi vers l'écran (8 secondes au plus)
-process.on('SIGTERM', () => { ctl.fin = true; if (pers.ts) pers.ecrire(); suivi.sauver(); sauverR(); serveur.close(() => process.exit(0)); serveur.closeIdleConnections(); setTimeout(() => process.exit(0), 8000); });
+process.on('SIGTERM', () => { ctl.fin = true; if (pers.ts || pers.ecrit) pers.ecrire(); suivi.sauver(); sauverR(); serveur.close(() => process.exit(0)); serveur.closeIdleConnections(); setTimeout(() => process.exit(0), 8000); });
