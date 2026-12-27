@@ -7,6 +7,13 @@ const QUI = {
   // un cadre trouvé dans l'image d'origine, montré dans l'image pivotée, et l'inverse (x, y, largeur, hauteur, de 0 à 1)
   montrer: ([x, y, w, h], ro) => (ro === 90 ? [1 - y - h, x, h, w] : ro === 180 ? [1 - x - w, 1 - y - h, w, h] : ro === 270 ? [y, 1 - x - w, h, w] : [x, y, w, h]),
   remettre: ([x, y, w, h], ro) => (ro === 90 ? [y, 1 - x - w, h, w] : ro === 180 ? [1 - x - w, 1 - y - h, w, h] : ro === 270 ? [1 - y - h, x, h, w] : [x, y, w, h]),
+  // sur une photo ouverte depuis la page d'une personne : un rond autour de son visage, qui suit la photo
+  async entourer(i, page, siens) {
+    const e = page && $('.vraie', page); if (!e) return; let l; try { l = (await api('GET', 'personnes?photo=' + i.id)).visages; } catch (x) { return; } if (!Array.isArray(l) || !page.isConnected) return;
+    const d = document.createElement('div'); d.className = 'repere'; page.append(d);
+    const poser = () => { if (!e.naturalWidth || !page.isConnected) return; const W = page.clientWidth, H = page.clientHeight, s = Math.min(W / e.naturalWidth, H / e.naturalHeight), w = e.naturalWidth * s, h = e.naturalHeight * s; d.innerHTML = l.filter((f) => siens.has(f.v)).map((f) => { const [x, y, a, b] = QUI.montrer(f.b, i.ro), t = Math.max(a * w, b * h) * 1.3; return `<i class="cadre" style="left:${(W - w) / 2 + (x + a / 2) * w - t / 2}px;top:${(H - h) / 2 + (y + b / 2) * h - t / 2}px;width:${t}px;height:${t}px"></i>`; }).join(''); };
+    poser(); e.addEventListener('load', poser);
+  },
   image: () => $$('.page', QUI.o.B).filter((p) => p.style.left === '0%').map((p) => $('.vraie', p))[0],
   // la place de l'image dans l'écran, sans ses marges
   cadre() { const e = QUI.image(), b = QUI.o.B.getBoundingClientRect(), r = e && e.getBoundingClientRect(); if (!r || !e.naturalWidth) return null; const s = Math.min(r.width / e.naturalWidth, r.height / e.naturalHeight), w = e.naturalWidth * s, h = e.naturalHeight * s; return { x: r.left - b.left + (r.width - w) / 2, y: r.top - b.top + (r.height - h) / 2, w, h, src: e.src }; },
@@ -54,7 +61,8 @@ const QUI = {
       i.oninput = () => { const q = norm(i.value).trim(); $$('[data-n]', f).forEach((b) => { b.hidden = !!q && !norm(b.dataset.n).includes(q); }); }; $('form', f).onsubmit = (e) => { e.preventDefault(); va(i.value.replace(/\s+/g, ' ').trim()); }; $$('[data-n]', f).forEach((b) => { b.onclick = () => va(b.dataset.n); }); if (agir) agir(f); R.apresF = () => setTimeout(() => QUI.o === o && $('#feuille').hidden && QUI.recaler(), 350);
     });
   },
-  async envoyer(q) { const r = await api('POST', 'personnes', q); PE.charger().catch(() => {}); if (!r.groupe && q.action !== 'retirer') throw new Error('Ce visage vient d\'être rangé autrement. Regarde de nouveau, puis réessaie.'); return r; },
+  change: false, // un prénom a changé depuis une photo : la page d'une personne, dessous, est à relire
+  async envoyer(q) { const r = await api('POST', 'personnes', q); QUI.change = true; PE.charger().catch(() => {}); if (!r.groupe && q.action !== 'retirer') throw new Error('Ce visage vient d\'être rangé autrement. Regarde de nouveau, puis réessaie.'); return r; },
   // l'endroit entouré, noté avant d'ouvrir la feuille : le clavier peut ensuite changer la taille de l'écran
   vise() { const k = QUI.cadre(), { p, i } = QUI.o, d = p.d / 1.2; return QUI.remettre([(p.x - d / 2) / k.w, (p.y - d / 2) / k.h, d / k.w, d / k.h].map((v) => Math.max(0, Math.min(1, v))), i.ro); },
   async ajouter(nom, o, b) {
