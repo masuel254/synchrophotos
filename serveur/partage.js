@@ -29,7 +29,7 @@ class Partage {
     return this.enCours.get(i.id);
   }
   async faire(i) {
-    if (this.prete(i)) return true; this.place(i.s); fs.mkdirSync(this.dos, { recursive: true }); const src = this.mag.chemin(i), t = path.join(this.mag.tmp, 'partage-' + i.id + '.mp4');
+    if (this.prete(i)) return true; this.place(i.s); fs.mkdirSync(this.dos, { recursive: true }); const src = i.vl && this.lisible ? this.lisible(i.id) : this.mag.chemin(i), t = path.join(this.mag.tmp, 'partage-' + i.id + '.mp4');
     const base = ['-nostdin', '-v', 'error', '-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-map_metadata', '-1', '-map_chapters', '-1', '-dn', '-sn', '-write_tmcd', '0', '-c', 'copy'], fin = ['-movflags', '+faststart', t], o = { timeout: 30 * 60e3 };
     try {
       const ok = (await image.lancer('ffmpeg', [...base, '-tag:v', 'hvc1', ...fin], o) !== null && image.plein(t)) || (await image.lancer('ffmpeg', [...base, ...fin], o) !== null && image.plein(t)); // hvc1 : la marque que l'iPhone attend pour une vidéo HEVC

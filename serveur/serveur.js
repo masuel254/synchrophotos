@@ -37,6 +37,8 @@ setInterval(() => { if (fs.existsSync(OBJ) && avantObjets()) fs.writeFile(path.j
 setInterval(() => { if (!pers.occupe()) pers.tic(); }, 60e3).unref(); // les visages trouvés dans la journée sont regroupés et découpés au calme, avant que l'on ouvre la page
 // photos presque identiques : après les vignettes, sans attendre les visages (quelques minutes de travail, une fois)
 const semb = new (require('./semblables').Semblables)(mag, { paquet, occupe: () => !!retenue() || Date.now() - lecture.t < 3000 || minis.presse.size > 0 || minis.file.length > 0 }); setInterval(() => semb.tic(), +process.env.SP_SEMBLABLES || 60e3).unref();
+// vidéos d'un ancien format : une copie que l'iPhone sait lire, préparée au calme, ou tout de suite si on l'ouvre
+const lis = new (require('./lisibles').Lisibles)(mag, { place: (n) => place(n), occupe: () => !!retenue() || minis.presse.size > 0 || minis.file.length > 0 }); setInterval(() => lis.tic(), +process.env.SP_LISIBLES || 60e3).unref();
 imp.ancien = (nom) => { const a = mag.albumNomme(nom); return a && [...rep.albums.values()].includes(a.id) ? a : null; };
 
 // ---------- Réglages et mot de passe ----------
@@ -106,7 +108,7 @@ async function ecrireFlux(req, f, pos, max, mes) {
   try { try { for await (const b of req) { if (n + b.length > max) throw new Refus(413, 'fichier plus gros que prévu'); l.push(b); n += b.length; if (n - q >= 1 << 20) await vider(); } } finally { await vider(); } } finally { const t = Date.now(); await fh.sync().catch(() => {}); await fh.close(); disque += Date.now() - t; }
   if (mes) { mes.h = h.digest('hex'); mes.disque = disque; } return n;
 }
-const vue = (i) => (i.z || i.vd ? { id: i.id, z: 1, r: i.r } : { id: i.id, n: i.n, k: i.k, s: i.s, t: i.t, d: i.d, la: i.la, lo: i.lo, v: i.v, c: i.c, f: i.f, x: i.x, m: i.m, ro: i.ro, re: i.re, dn: i.dn, ds: i.ds, lv: i.lv, ap: i.ap, vs: mag.versions.autres(i).map((x) => x.s), r: i.r });
+const vue = (i) => (i.z || i.vd ? { id: i.id, z: 1, r: i.r } : { id: i.id, n: i.n, k: i.k, s: i.s, t: i.t, d: i.d, la: i.la, lo: i.lo, v: i.v, c: i.c, f: i.f, x: i.x, m: i.m, ro: i.ro, re: i.re, vl: i.vl, dn: i.dn, ds: i.ds, lv: i.lv, ap: i.ap, vs: mag.versions.autres(i).map((x) => x.s), r: i.r });
 const vueA = (a) => (a.z ? { id: a.id, z: 1, r: a.r } : { id: a.id, nom: a.nom, ids: a.ids, c: a.couv, av: a.av, lb: a.libre, pf: a.pf, r: a.r });
 // date envoyée par le raccourci : ISO 8601, ou telle que l'iPhone l'écrit en français (« 22 déc. 2026 à 18:04 », « 22/12/2026 18:04:30 »)
 const MOIS = ['janv', 'fév', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'];
@@ -240,6 +242,7 @@ async function api(req, res, u, p) {
   if (p === 'objets' && M === 'POST') { consigner(OBJ, (await lireJson(req)).arret); return oui({ nuit: objetsBilan() }); }
   if (p === 'partages' && M === 'GET') return oui({ partage: part.de(String(u.searchParams.get('album'))) });
   if (p === 'partages' && M === 'POST') { const o = await lireJson(req), a = mag.albums.get(String(o.album)); if (!a || a.z) throw new Refus(404, 'album inconnu'); if (o.arret) part.arreter(a); else if (!part.ouvrir(a, o.jours)) throw new Refus(400, 'durée incorrecte'); return oui({ partage: part.de(a.id), album: vueA(a) }); }
+  if (p === 'lisible' && M === 'POST') { const o = await lireJson(req), r = await lis.demander(String(o.id), !!o.forcer); if (!r) throw new Refus(404, 'Cette vidéo n\'existe plus.'); return oui(r); }
   if (p === 'semblables' && M === 'GET') return oui(semb.resume());
   if (p === 'semblables' && M === 'POST') { const o = await lireJson(req), ids = (Array.isArray(o.garder) ? o.garder : []).map(String).filter((x) => mag.items.has(x)).slice(0, 50); if (ids.length > 1) await semb.garder(ids); return oui(); } // « tout garder » : ce groupe n'est plus proposé
   if (p === 'depot/periode' && M === 'POST') { const o = await lireJson(req); return oui(dep.periode((Array.isArray(o.ids) ? o.ids : []).slice(0, 5000).map(String))); }
@@ -254,7 +257,7 @@ async function api(req, res, u, p) {
     return oui(Object.assign(suivi.resume(), { preuve: preuve.resume() }));
   }
   if (p === 'suivi' && M === 'POST') { if ((await lireJson(req)).oublier) preuve.oublier(); return oui({ preuve: preuve.resume() }); } // seulement la liste affichée : aucune photo n'est touchée
-  if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0, x = 0, vd = 0, ill = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) { vd++; continue; } if (i.x) { x++; continue; } if (i.m === 2) ill++; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ corbeille: x, versions: vd, illisibles: ill, photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif && minis.vus.size > minis.file.length ? 1 : 0), grandes: minis.grandes.length, paquet: { reste: paquet.actif ? paquet.reste : 0, ms: lecture.n > 9 ? Math.round(lecture.ms) : 0 }, dernier: R.dernier || {}, cle: R.cle, version: VERSION, visages: visages(), objets: objetsBilan(), controle: (({ liste, ...x }) => x)(ctl.resume()) }); }
+  if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0, x = 0, vd = 0, ill = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) { vd++; continue; } if (i.x) { x++; continue; } if (i.m === 2) ill++; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ corbeille: x, versions: vd, illisibles: ill, photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif && minis.vus.size > minis.file.length ? 1 : 0), grandes: minis.grandes.length, paquet: { reste: paquet.actif ? paquet.reste : 0, ms: lecture.n > 9 ? Math.round(lecture.ms) : 0 }, dernier: R.dernier || {}, cle: R.cle, version: VERSION, visages: visages(), objets: objetsBilan(), lisibles: lis.resume(), controle: (({ liste, ...x }) => x)(ctl.resume()) }); }
   if (p === 'cle' && M === 'POST') { R.cle = alea(24); sauverR(); return oui({ cle: R.cle }); }
   throw new Refus(404, 'inconnu');
 }
@@ -265,7 +268,7 @@ const maj = new Maj({ dossier: process.env.SP_MAJ || '', adresse: process.env.SP
 
 const CSP = "default-src 'self'; img-src 'self' blob: data: https://tile.openstreetmap.org; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 // album partagé par un lien : la seule porte ouverte sans mot de passe, limitée aux photos de cet album et à sa date de fin
-const part = new (require('./partage').Partage)(mag, { place }); setInterval(() => part.nettoyer(), 3600e3).unref();
+const part = new (require('./partage').Partage)(mag, { place }); setInterval(() => part.nettoyer(), 3600e3).unref(); part.lisible = (id) => lis.copie(id);
 async function invite(req, res, m) {
   const ip = 'lien ' + String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim(); if (frein(ip)) throw new Refus(429, 'Trop d\'essais, réessaie plus tard.');
   const x = part.album(m[1]); if (!x) { rate(ip); throw new Refus(404, 'Ce lien n\'est plus valable.'); } essais.delete(ip); const cache = { 'Cache-Control': 'private, max-age=600' };
@@ -281,11 +284,15 @@ const serveur = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x'); let p = u.pathname;
     if (p === BASE) { res.writeHead(301, { Location: BASE + '/' }); return res.end(); }
     if (!p.startsWith(BASE + '/')) throw new Refus(404, 'inconnu'); p = p.slice(BASE.length + 1);
-    if (ORIGINE && /^(api|m|o)\//.test(p)) { res.setHeader('Access-Control-Allow-Origin', ORIGINE); res.setHeader('Vary', 'Origin'); if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, PUT', 'Access-Control-Allow-Headers': 'x-sp, x-jeton, content-type', 'Access-Control-Max-Age': '86400' }); return res.end(); } }
-    if (/^(m|o|partage)\/|^api\/(liste|albums)/.test(p)) lecture.t = Date.now(); // quelqu'un regarde : le travail de fond attend quelques secondes
+    if (ORIGINE && /^(api|m|o|l)\//.test(p)) { res.setHeader('Access-Control-Allow-Origin', ORIGINE); res.setHeader('Vary', 'Origin'); if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, PUT', 'Access-Control-Allow-Headers': 'x-sp, x-jeton, content-type', 'Access-Control-Max-Age': '86400' }); return res.end(); } }
+    if (/^(m|o|l|partage)\/|^api\/(liste|albums)/.test(p)) lecture.t = Date.now(); // quelqu'un regarde : le travail de fond attend quelques secondes
     if (p.startsWith('api/')) return await api(req, res, u, p.slice(4));
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new Refus(405, 'non');
     let m; if ((m = /^partage\/([A-Za-z0-9_-]{43})\/(liste|m\/([0-9a-f]{20})\/(s|m)|v\/([0-9a-f]{20}))$/.exec(p))) return await invite(req, res, m);
+    if ((m = /^l\/([0-9a-f]{20})$/.exec(p))) { // la copie lisible d'une ancienne vidéo
+      if (!peutVoir(req, u)) throw new Refus(401, 'connexion nécessaire'); const i = mag.items.get(m[1]); if (!i || i.z || !i.vl) throw new Refus(404, 'inconnue'); const f = lis.copie(i.id), st = await fsp.stat(f).catch(() => null);
+      if (!st) { delete i.vl; delete lis.e[i.id]; mag.ecrire([i], true); throw new Refus(404, 'pas encore prête'); } return fichier(req, res, f, st, { 'Cache-Control': 'private, max-age=86400' });
+    }
     if ((m = /^m\/([0-9a-f]{20}-[0-9]{1,3})\/v$/.exec(p))) { // un visage
       if (!peutVoir(req, u)) throw new Refus(401, 'connexion nécessaire'); const i = mag.items.get(m[1].slice(0, 20)); if (!i || i.z) throw new Refus(404, 'inconnue');
       const couper = () => pers.decoupe(m[1], (f2) => res.on('close', f2)); let f = await couper(); if (f && !await fsp.stat(f).then((s) => s.size > 200, () => false)) { if (pers.coupes) pers.coupes.delete(m[1]); f = await couper(); } if (f && tour(u, i)) f = await minis.pivotee(i, f, tour(u, i)); if (res.destroyed) return; if (!f) throw new Refus(404, 'pas encore prête'); return fichier(req, res, f, await fsp.stat(f), { 'Cache-Control': 'private, max-age=31536000, immutable' });
@@ -315,4 +322,4 @@ serveur.requestTimeout = 0; serveur.headersTimeout = 60000; serveur.keepAliveTim
 serveur.listen(PORT, '127.0.0.1', () => { console.log('SynchroPhotos ' + VERSION + ' : ' + mag.items.size + ' éléments, port ' + PORT); menage(); setTimeout(() => minis.manquantes(), 5000); });
 setTimeout(() => paquet.remplir(), 20e3); setInterval(() => paquet.remplir(), 10 * 60e3); setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setInterval(() => rep.tic(), 60e3); setInterval(() => dep.tic(), Math.min(15e3, dep.calme)); setTimeout(() => rep.tic(), 15e3); setInterval(() => maj.tic(), 10e3); setTimeout(() => imp.tic(), 10e3); setTimeout(() => pers.tic(), 8e3); setInterval(() => pers.tic(), 5 * 60e3); setInterval(() => ctl.tic(), +process.env.SP_CONTROLE || 60e3);
 // mise à jour : on laisse finir les photos en cours d'envoi vers l'écran (8 secondes au plus)
-process.on('SIGTERM', () => { ctl.fin = semb.fin = true; if (pers.ts || pers.ecrit) pers.ecrire(); suivi.sauver(); sauverR(); serveur.close(() => process.exit(0)); serveur.closeIdleConnections(); setTimeout(() => process.exit(0), 8000); });
+process.on('SIGTERM', () => { lis.arreter(); ctl.fin = semb.fin = true; if (pers.ts || pers.ecrit) pers.ecrire(); suivi.sauver(); sauverR(); serveur.close(() => process.exit(0)); serveur.closeIdleConnections(); setTimeout(() => process.exit(0), 8000); });
