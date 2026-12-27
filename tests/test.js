@@ -408,6 +408,14 @@ test('paquet de vignettes : relu après redémarrage, abîmé il est ignoré, un
   const [q] = p.carte.get(id(8)); fs.writeSync(p.fd, Buffer.alloc(10), 0, 10, q); A.equal(await p.lire(id(8)), null, 'abîmée : on lit le fichier'); A.ok(await p.lire(id(9)));
   fs.truncateSync(p.f, 50000); p = new Paquet(mag); A.ok(p.carte.size < 4); await p.remplir(); await juste();
 });
+test('photos presque identiques : rafale réunie malgré un petit décalage, autre photo à part, rien d\'effacé, choix gardé', async () => {
+  const { Magasin } = require('../serveur/magasin'), { Semblables } = require('../serveur/semblables'), R = path.join(D, 'semb'), src = photo('rafale.jpg', 'tomato-steelblue'); fs.mkdirSync(path.join(R, '.synchro'), { recursive: true }); const mag = new Magasin(R), T = Date.UTC(2025, 5, 1, 10), id = (n) => String(n).padStart(20, '0');
+  const poser = (n, t, a) => { const f = mag.miniature(id(n), 's'); fs.mkdirSync(path.dirname(f), { recursive: true }); if (a) sh('convert', ...a, '-resize', '400x400!', f); else fs.writeFileSync(f, Buffer.alloc(300, 1)); const i = { id: id(n), n: 'P' + n + '.jpg', k: 'p', s: 10, t, m: 1, p: 'Photos/P' + n + '.jpg' }; mag.items.set(i.id, i); mag.ecrire([i]); };
+  poser(1, T, [src, '-crop', '600x600+100+0', '+repage']); poser(2, T + 5e3, [src, '-crop', '590x590+118+8', '+repage', '-modulate', '108']); poser(3, T + 9e3, ['-size', '400x400', 'plasma:green-white']); poser(4, T + 12e3, null); poser(5, T + 3600e3, [src, '-crop', '600x600+100+0', '+repage']);
+  const s = new Semblables(mag, { occupe: () => false }); await s.tic(); A.deepEqual(s.resume(), { groupes: [[id(1), id(2)]], faits: 1, total: 1 }); await s.garder([id(1), id(2)]);
+  const b = new Semblables(mag, { occupe: () => false }); A.deepEqual(b.resume(), { groupes: [], faits: 1, total: 1 }); poser(6, T + 15e3, [src, '-crop', '600x600+100+0', '+repage']); A.equal(b.resume().faits, 0); await b.tic(); A.deepEqual(b.resume().groupes, [[id(1), id(2), id(6)]]); A.equal(mag.items.size, 6);
+  A.equal((await fetch(B + 'api/semblables')).status, 401); const r = await api('GET', 'semblables'); A.equal(r.s, 200); A.ok(Array.isArray(r.j.groupes));
+});
 test('contrôle des fichiers : abîmé, incomplet ou absent signalé, rien modifié, repris après un arrêt', async () => {
   const { Controle } = require('../serveur/controle'), d = path.join(SRC, 'ctl'), prive = path.join(d, '.synchro'); fs.mkdirSync(prive, { recursive: true }); fs.writeFileSync(path.join(prive, 'disque'), '');
   const items = new Map(), pose = (n, b) => { fs.writeFileSync(path.join(d, n), b); const id = require('crypto').createHash('sha256').update(b).digest('hex').slice(0, 20); items.set(id, { id, n, p: n, s: b.length }); return id; }, j = fs.readFileSync(photo('ctl.jpg', 'red-blue')); pose('bon.jpg', j); pose('film.mov', Buffer.alloc(3 << 20, 7)); pose('court.jpg', j.subarray(0, j.length * 0.7 | 0));

@@ -35,6 +35,8 @@ const avantObjets = () => { let c = retenue(); if (c) return c; if (minis.file.l
 const objetsBilan = () => bilanDe(OBJ, aRegarder, avantObjets);
 setInterval(() => { if (fs.existsSync(OBJ) && avantObjets()) fs.writeFile(path.join(OBJ, 'occupe'), '', () => {}); }, 20e3).unref();
 setInterval(() => { if (!pers.occupe()) pers.tic(); }, 60e3).unref(); // les visages trouvés dans la journée sont regroupés et découpés au calme, avant que l'on ouvre la page
+// photos presque identiques : après les vignettes, sans attendre les visages (quelques minutes de travail, une fois)
+const semb = new (require('./semblables').Semblables)(mag, { paquet, occupe: () => !!retenue() || Date.now() - lecture.t < 3000 || minis.presse.size > 0 || minis.file.length > 0 }); setInterval(() => semb.tic(), +process.env.SP_SEMBLABLES || 60e3).unref();
 imp.ancien = (nom) => { const a = mag.albumNomme(nom); return a && [...rep.albums.values()].includes(a.id) ? a : null; };
 
 // ---------- Réglages et mot de passe ----------
@@ -235,6 +237,8 @@ async function api(req, res, u, p) {
   }
   if (p === 'objets' && M === 'GET') { const mot = u.searchParams.get('mot'); if (mot === null) return oui({ mots: await objets.liste(), nuit: objetsBilan() }); const ids = await objets.ids(mot); if (!ids) throw new Refus(404, 'Ce mot n\'est pas dans la liste.'); return oui({ ids }); }
   if (p === 'objets' && M === 'POST') { consigner(OBJ, (await lireJson(req)).arret); return oui({ nuit: objetsBilan() }); }
+  if (p === 'semblables' && M === 'GET') return oui(semb.resume());
+  if (p === 'semblables' && M === 'POST') { const o = await lireJson(req), ids = (Array.isArray(o.garder) ? o.garder : []).map(String).filter((x) => mag.items.has(x)).slice(0, 50); if (ids.length > 1) await semb.garder(ids); return oui(); } // « tout garder » : ce groupe n'est plus proposé
   if (p === 'depot/periode' && M === 'POST') { const o = await lireJson(req); return oui(dep.periode((Array.isArray(o.ids) ? o.ids : []).slice(0, 5000).map(String))); }
   if (p === 'depot' && M === 'POST') { dep.regler(await lireJson(req)); return oui(dep.resume()); }
   if (p === 'maj' && M === 'GET') return oui(await maj.etat());
@@ -296,4 +300,4 @@ serveur.requestTimeout = 0; serveur.headersTimeout = 60000; serveur.keepAliveTim
 serveur.listen(PORT, '127.0.0.1', () => { console.log('SynchroPhotos ' + VERSION + ' : ' + mag.items.size + ' éléments, port ' + PORT); menage(); setTimeout(() => minis.manquantes(), 5000); });
 setTimeout(() => paquet.remplir(), 20e3); setInterval(() => paquet.remplir(), 10 * 60e3); setInterval(menage, 6 * 3600e3); setInterval(() => imp.tic(), 60e3); setInterval(() => rep.tic(), 60e3); setInterval(() => dep.tic(), Math.min(15e3, dep.calme)); setTimeout(() => rep.tic(), 15e3); setInterval(() => maj.tic(), 10e3); setTimeout(() => imp.tic(), 10e3); setTimeout(() => pers.tic(), 8e3); setInterval(() => pers.tic(), 5 * 60e3); setInterval(() => ctl.tic(), +process.env.SP_CONTROLE || 60e3);
 // mise à jour : on laisse finir les photos en cours d'envoi vers l'écran (8 secondes au plus)
-process.on('SIGTERM', () => { ctl.fin = true; if (pers.ts || pers.ecrit) pers.ecrire(); suivi.sauver(); sauverR(); serveur.close(() => process.exit(0)); serveur.closeIdleConnections(); setTimeout(() => process.exit(0), 8000); });
+process.on('SIGTERM', () => { ctl.fin = semb.fin = true; if (pers.ts || pers.ecrit) pers.ecrire(); suivi.sauver(); sauverR(); serveur.close(() => process.exit(0)); serveur.closeIdleConnections(); setTimeout(() => process.exit(0), 8000); });
