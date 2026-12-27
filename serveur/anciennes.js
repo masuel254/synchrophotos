@@ -65,6 +65,7 @@ class Anciennes {
     const h = await fsp.open(this.v, 'r'), b = Buffer.alloc(FICHE * LU); try { for (let p = 0, n = 0; ;) { const { bytesRead } = await h.read(b, 0, b.length, p), k = Math.floor(bytesRead / FICHE); if (!k) return; for (let q = 0; q < k; q++) f(n++, b.subarray(q * FICHE, (q + 1) * FICHE)); p += k * FICHE; await pause(); } } finally { await h.close(); }
   }
   async calculer(taille, rep) {
+    while (this.occupe()) await dors(1500); // une vidéo est en cours de conversion : la mémoire ne suffit pas pour les deux
     const der = new Map(); await this.fiches((n, b) => { der.set(b.toString('latin1', 0, 20), n); }); const ex = [], non = [], autres = []; // la dernière fiche d'une photo est la bonne
     for (const [id, n] of der) { const i = this.photo(id); if (!i) { der.delete(id); continue; } const c = connue(i); if (c === 1) ex.push([n, i]); else if (c === 0) non.push([n, i]); else autres.push([n, i]); }
     const part = (l, m) => (l.length <= m ? l : Array.from({ length: m }, (_, k) => l[Math.floor(k * l.length / m)])), E = part(ex, MAX_EX), A = [...part(non, MAX_AUTRES / 2), ...part(autres, MAX_AUTRES)], L = [...E, ...A], ou = new Map(L.map((x, k) => [x[0], k])), X = new Float32Array(L.length * DIM), y = new Uint8Array(L.length).fill(1, 0, E.length), p = new Float64Array(L.length).fill(1), pli = plis(E.map((x) => x[1])), jour = L.map((x) => pli(x[1]));

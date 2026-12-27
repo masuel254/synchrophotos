@@ -29,18 +29,10 @@ T=$(mktemp -d); trap 'rm -rf "$T"; [ "${1:-}" != suite ] || rm -f "$2"' EXIT
 NEUVE=$(curl -fsSL --max-time 30 "$VER" | tr -d ' \n'); [ -n "$NEUVE" ] || fin "version illisible"
 ICI=$(cat $OPT/appli/version.json 2>/dev/null | tr -d ' \n')
 CHANGE=0
-# Les versions 0.1.81 et 0.1.82 recommencent à zéro la copie d'une ancienne vidéo si on les redémarre. On laisse finir celle qui est en cours (12 heures au plus), pas celles qui suivent.
-video() {
-  local F V=$COURS/video; [ -d $COURS ] && [ -f $OPT/serveur/lisibles.js ] && ! grep -q 'morceaux.csv' $OPT/serveur/lisibles.js || return 1
-  F=$(find "$MNT/SynchroPhotos/.synchro/tmp" -name 'lisible-*.mp4' -mmin -10 2>/dev/null | head -n1); [ -n "$F" ] || return 1
-  [ -f $V ] || basename "$F" > $V
-  [ "$(cat $V)" = "$(basename "$F")" ] && [ -n "$(find $V -mmin -720)" ]
-}
 # Une copie de l'iPhone est en cours ? On ne coupe rien : nouvel essai dans un quart d'heure.
 occupe() {
   local P="$MNT/SynchroPhotos/.synchro"
   [ -z "$(find "$P/depot.jsonl" -mmin -4 2>/dev/null)" ] || return 0   # un .zip de Google est en train d'être rangé
-  video && return 0
   if [ -f $OPT/serveur/suivi.js ]; then [ -n "$(find "$P/activite.json" -mmin -5 2>/dev/null)" ]
   else [ -n "$(find "$P/reglages.json" -mmin -5 2>/dev/null)" ] || grep -qi "0100007F:$(printf %04X $PORT) [0-9A-F]*:[0-9A-F]* 01 " /proc/net/tcp; fi   # versions sans suivi : une connexion ouverte suffit
 }
