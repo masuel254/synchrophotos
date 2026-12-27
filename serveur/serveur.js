@@ -107,7 +107,7 @@ async function ecrireFlux(req, f, pos, max, mes) {
   if (mes) { mes.h = h.digest('hex'); mes.disque = disque; } return n;
 }
 const vue = (i) => (i.z || i.vd ? { id: i.id, z: 1, r: i.r } : { id: i.id, n: i.n, k: i.k, s: i.s, t: i.t, d: i.d, la: i.la, lo: i.lo, v: i.v, c: i.c, f: i.f, x: i.x, m: i.m, ro: i.ro, dn: i.dn, ds: i.ds, lv: i.lv, ap: i.ap, vs: mag.versions.autres(i).map((x) => x.s), r: i.r });
-const vueA = (a) => (a.z ? { id: a.id, z: 1, r: a.r } : { id: a.id, nom: a.nom, ids: a.ids, c: a.couv, av: a.av, lb: a.libre, r: a.r });
+const vueA = (a) => (a.z ? { id: a.id, z: 1, r: a.r } : { id: a.id, nom: a.nom, ids: a.ids, c: a.couv, av: a.av, lb: a.libre, pf: a.pf, r: a.r });
 // date envoyée par le raccourci : ISO 8601, ou telle que l'iPhone l'écrit en français (« 22 déc. 2026 à 18:04 », « 22/12/2026 18:04:30 »)
 const MOIS = ['janv', 'fév', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'];
 const dateIso = (s) => {
@@ -237,6 +237,8 @@ async function api(req, res, u, p) {
   }
   if (p === 'objets' && M === 'GET') { const mot = u.searchParams.get('mot'); if (mot === null) return oui({ mots: await objets.liste(), nuit: objetsBilan() }); const ids = await objets.ids(mot); if (!ids) throw new Refus(404, 'Ce mot n\'est pas dans la liste.'); return oui({ ids }); }
   if (p === 'objets' && M === 'POST') { consigner(OBJ, (await lireJson(req)).arret); return oui({ nuit: objetsBilan() }); }
+  if (p === 'partages' && M === 'GET') return oui({ partage: part.de(String(u.searchParams.get('album'))) });
+  if (p === 'partages' && M === 'POST') { const o = await lireJson(req), a = mag.albums.get(String(o.album)); if (!a || a.z) throw new Refus(404, 'album inconnu'); if (o.arret) part.arreter(a); else if (!part.ouvrir(a, o.jours)) throw new Refus(400, 'durée incorrecte'); return oui({ partage: part.de(a.id), album: vueA(a) }); }
   if (p === 'semblables' && M === 'GET') return oui(semb.resume());
   if (p === 'semblables' && M === 'POST') { const o = await lireJson(req), ids = (Array.isArray(o.garder) ? o.garder : []).map(String).filter((x) => mag.items.has(x)).slice(0, 50); if (ids.length > 1) await semb.garder(ids); return oui(); } // « tout garder » : ce groupe n'est plus proposé
   if (p === 'depot/periode' && M === 'POST') { const o = await lireJson(req); return oui(dep.periode((Array.isArray(o.ids) ? o.ids : []).slice(0, 5000).map(String))); }
@@ -261,6 +263,17 @@ let VERSION = ''; try { VERSION = JSON.parse(fs.readFileSync(path.join(APPLI, 'v
 const maj = new Maj({ dossier: process.env.SP_MAJ || '', adresse: process.env.SP_VERSION || '', version: VERSION, attente: () => Math.max(0, occupes.size || dep.actif === 'rangement' ? 60e3 : 60e3 - (Date.now() - dernierMorceau), CALME - suivi.repos()) });
 
 const CSP = "default-src 'self'; img-src 'self' blob: data: https://tile.openstreetmap.org; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+// album partagé par un lien : la seule porte ouverte sans mot de passe, limitée aux photos de cet album et à sa date de fin
+const part = new (require('./partage').Partage)(mag, { place }); setInterval(() => part.nettoyer(), 3600e3).unref();
+async function invite(req, res, m) {
+  const ip = 'lien ' + String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim(); if (frein(ip)) throw new Refus(429, 'Trop d\'essais, réessaie plus tard.');
+  const x = part.album(m[1]); if (!x) { rate(ip); throw new Refus(404, 'Ce lien n\'est plus valable.'); } essais.delete(ip); const cache = { 'Cache-Control': 'private, max-age=600' };
+  if (m[2] === 'liste') return json(req, res, { ok: true, nom: x.a.nom, fin: x.fin, items: part.items(x.a).map((i) => ({ id: i.id, v: i.k === 'v' ? 1 : undefined, d: i.k === 'v' ? i.d : undefined, g: i.ro ? String(i.ro) : undefined })) });
+  const i = part.item(x.a, m[3] || m[5]); if (!i) throw new Refus(404, 'inconnue');
+  if (m[5]) { if (i.k !== 'v') throw new Refus(404, 'inconnue'); if (!part.prete(i)) { const r = await Promise.race([part.preparer(i), new Promise((ok) => setTimeout(() => ok(null), 800))]); if (r === false) throw new Refus(415, 'Cette vidéo ne peut pas être montrée.'); if (r === null) { res.writeHead(202, Object.assign({ 'Cache-Control': 'no-store' }, SUR)); return res.end(); } } const f = part.copie(i); return fichier(req, res, f, await fsp.stat(f), cache); }
+  if (m[4] === 'm' && i.mp) await minis.grande(i).catch((e) => console.error('Miniature impossible :', i.id, e.message)); let f = mag.miniature(i.id, m[4]); if (i.k === 'p' && i.ro) f = await minis.pivotee(i, f, i.ro);
+  const st = f && await fsp.stat(f).catch(() => null); if (!st) { minis.demander(i.id, true); throw new Refus(404, 'pas encore prête'); } if (!res.destroyed) return fichier(req, res, f, st, cache);
+}
 const tour = (u, i) => { const r = +u.searchParams.get('ro'); return i.k === 'p' && [90, 180, 270].includes(r) ? r : 0; }; // le sens est dans l'adresse : l'iPhone garde chaque image sans risque de confusion
 const serveur = http.createServer(async (req, res) => {
   try {
@@ -268,10 +281,10 @@ const serveur = http.createServer(async (req, res) => {
     if (p === BASE) { res.writeHead(301, { Location: BASE + '/' }); return res.end(); }
     if (!p.startsWith(BASE + '/')) throw new Refus(404, 'inconnu'); p = p.slice(BASE.length + 1);
     if (ORIGINE && /^(api|m|o)\//.test(p)) { res.setHeader('Access-Control-Allow-Origin', ORIGINE); res.setHeader('Vary', 'Origin'); if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, PUT', 'Access-Control-Allow-Headers': 'x-sp, x-jeton, content-type', 'Access-Control-Max-Age': '86400' }); return res.end(); } }
-    if (/^(m|o)\/|^api\/(liste|albums)/.test(p)) lecture.t = Date.now(); // quelqu'un regarde : le travail de fond attend quelques secondes
+    if (/^(m|o|partage)\/|^api\/(liste|albums)/.test(p)) lecture.t = Date.now(); // quelqu'un regarde : le travail de fond attend quelques secondes
     if (p.startsWith('api/')) return await api(req, res, u, p.slice(4));
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new Refus(405, 'non');
-    let m;
+    let m; if ((m = /^partage\/([A-Za-z0-9_-]{43})\/(liste|m\/([0-9a-f]{20})\/(s|m)|v\/([0-9a-f]{20}))$/.exec(p))) return await invite(req, res, m);
     if ((m = /^m\/([0-9a-f]{20}-[0-9]{1,3})\/v$/.exec(p))) { // un visage
       if (!peutVoir(req, u)) throw new Refus(401, 'connexion nécessaire'); const i = mag.items.get(m[1].slice(0, 20)); if (!i || i.z) throw new Refus(404, 'inconnue');
       const couper = () => pers.decoupe(m[1], (f2) => res.on('close', f2)); let f = await couper(); if (f && !await fsp.stat(f).then((s) => s.size > 200, () => false)) { if (pers.coupes) pers.coupes.delete(m[1]); f = await couper(); } if (f && tour(u, i)) f = await minis.pivotee(i, f, tour(u, i)); if (res.destroyed) return; if (!f) throw new Refus(404, 'pas encore prête'); return fichier(req, res, f, await fsp.stat(f), { 'Cache-Control': 'private, max-age=31536000, immutable' });
