@@ -3,13 +3,13 @@
 'use strict';
 if (!process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = 8; // lectures du disque en même temps : un travail de fond ne doit pas occuper toutes les places
 const http = require('http'), fs = require('fs'), fsp = require('fs/promises'), path = require('path'), crypto = require('crypto'), zlib = require('zlib');
-const { Magasin } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), { Comparer } = require('./comparer'), { Reprise } = require('./reprise'), { Suivi } = require('./suivi'), { Paquet } = require('./paquet'), { Depot } = require('./depot'), { Maj, CALME } = require('./maj'), meta = require('./meta');
+const { Magasin } = require('./magasin'), { Minis } = require('./minis'), { Takeout } = require('./takeout'), { Comparer } = require('./comparer'), { Reprise } = require('./reprise'), { Suivi } = require('./suivi'), { Preuve } = require('./preuve'), { Paquet } = require('./paquet'), { Depot } = require('./depot'), { Maj, CALME } = require('./maj'), meta = require('./meta');
 
 const RACINE = process.env.SP_DOSSIER, PORT = +process.env.SP_PORT || 8091, BASE = (process.env.SP_BASE || '/photos').replace(/\/$/, ''), RESERVE = (+process.env.SP_RESERVE_GO || 50) * 1e9;
 const ADRESSE = process.env.SP_ADRESSE || '', APPLI = [path.join(__dirname, '..', 'appli'), path.join(__dirname, '..', 'docs')].find((d) => fs.existsSync(d)) || '', MAX = 60e9;
 if (!RACINE || !fs.existsSync(path.join(RACINE, '.synchro', 'disque'))) { console.error('Disque de la Freebox absent : on attend.'); process.exit(1); } // jamais d'écriture à côté du disque
 const ORIGINE = process.env.SP_ORIGINE || '', LIEN = process.env.SP_LIEN || ''; // l'appli publiée sur GitHub : seule autre page autorisée à parler à ce serveur
-const mag = new Magasin(RACINE), minis = new Minis(mag), imp = new Takeout(mag, minis, { reserve: RESERVE }), comp = new Comparer(mag, path.join(path.dirname(path.resolve(RACINE)), 'Photos')), suivi = new Suivi(mag.prive);
+const mag = new Magasin(RACINE), minis = new Minis(mag), imp = new Takeout(mag, minis, { reserve: RESERVE }), comp = new Comparer(mag, path.join(path.dirname(path.resolve(RACINE)), 'Photos')), suivi = new Suivi(mag.prive), preuve = new Preuve(mag.prive);
 minis.regarde = () => Date.now() - lecture.t < 3000; minis.calme = () => suivi.repos() > 20e3; // pendant une copie de l'iPhone, seules les vignettes affichées à l'écran sont faites : le reste ralentirait la copie
 const rep = new Reprise(mag, minis, comp, { reserve: RESERVE, occupe: () => suivi.repos() < 60e3 || imp.actif || comp.actif, ecran: () => minis.presse.size > 0 });
 const MUET = +process.env.SP_MUET || 3 * 60e3, paquet = mag.paquet = new Paquet(mag, { reserve: RESERVE }), lecture = { n: 0, ms: 0, t: 0 }; // lecture : temps moyen pour servir une vignette
@@ -126,14 +126,14 @@ async function api(req, res, u, p) {
     if (M === 'GET' && u.searchParams.has('liste')) { suivi.refuser('la demande est partie en GET au lieu de POST'); throw new Refus(405, 'méthode POST attendue'); }
     const nom = path.basename(String(req.headers['x-nom'] ? decodeURIComponent(req.headers['x-nom']) : u.searchParams.get('nom') || '')), brut = String(u.searchParams.get('date') || '').trim().slice(0, 60), t = dateIso(brut), trace = t || (/\d/.test(brut) ? brut : undefined);
     if (M === 'GET') { // « deja » ou « envoyer », en texte simple pour le raccourci
-      suivi.total(u.searchParams.get('total')); const i = nom && mag.dejaRaccourci(nom, { cle: trace, t, precise: /\d:\d\d:\d\d/.test(brut), rang: suivi.rang(nom + '|' + brut) }); if (nom) suivi.verifier(nom + '|' + brut, !!i); res.writeHead(200, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, SUR)); return res.end(i ? 'deja' : 'envoyer'); }
+      suivi.total(u.searchParams.get('total')); const i = nom && mag.dejaRaccourci(nom, { cle: trace, t, precise: /\d:\d\d:\d\d/.test(brut), rang: suivi.rang(nom + '|' + brut) }); if (nom) { suivi.verifier(nom + '|' + brut, !!i); preuve.demande({ cle: nom + '|' + brut, nom, t, total: +String(u.searchParams.get('total') || '').replace(/[^0-9]/g, '') || 0, la: !!i }); } res.writeHead(200, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, SUR)); return res.end(i ? 'deja' : 'envoyer'); }
     if (M !== 'POST') throw new Refus(405, 'non');
     if (u.searchParams.has('liste')) { // une seule question pour toute la liste : noms et dates, un par ligne. Réponse : les numéros des photos à envoyer (la première est 1), ou « rien »
       const non = (m) => { suivi.refuser(m); return new Refus(400, m); }, o = champs((await corps(req, 8e6)).toString('utf8'), req.headers['content-type']); if (!o) throw non('la liste est arrivée dans un format inconnu');
-      const lignes = (x) => (Array.isArray(x) ? x.flat() : String(x || '').split(/\r\n|\r|\n/)).map((y) => String(y).trim()).filter(Boolean), N = lignes(o.noms).map((x) => path.basename(x)), vus = new Map(), env = []; let D = lignes(o.dates).map((x) => x.slice(0, 60));
+      const lignes = (x) => (Array.isArray(x) ? x.flat() : String(x || '').split(/\r\n|\r|\n/)).map((y) => String(y).trim()).filter(Boolean), N = lignes(o.noms).map((x) => path.basename(x)), vus = new Map(), env = [], bilan = []; let D = lignes(o.dates).map((x) => x.slice(0, 60));
       if (D.length !== N.length) { const l = String(o.dates || '').match(/\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?(?:Z|[+-]\d\d:?\d\d)?/g) || []; if (l.length === N.length) D = l; } // dates à la suite sur une seule ligne
       if (!N.length || N.length !== D.length) throw non('la liste est arrivée avec ' + N.length + (N.length > 1 ? ' noms' : ' nom') + ' et ' + D.length + (D.length > 1 ? ' dates' : ' date')); // au moindre décalage, on ne devine pas
-      N.forEach((nom, k) => { const c = nom + '|' + D[k], rang = (vus.get(c) || 0) + 1, t = dateIso(D[k]); vus.set(c, rang); if (!mag.dejaRaccourci(nom, { cle: t || (/\d/.test(D[k]) ? D[k] : undefined), t, precise: /\d:\d\d:\d\d/.test(D[k]), rang })) env.push(k + 1); });
+      N.forEach((nom, k) => { const c = nom + '|' + D[k], rang = (vus.get(c) || 0) + 1, t = dateIso(D[k]); vus.set(c, rang); const la = !!mag.dejaRaccourci(nom, { cle: t || (/\d/.test(D[k]) ? D[k] : undefined), t, precise: /\d:\d\d:\d\d/.test(D[k]), rang }); if (!la) env.push(k + 1); bilan.push({ cle: c, nom, t, la }); }); preuve.liste(bilan);
       suivi.liste(N.length, env.length); derniere('raccourci', false); res.writeHead(200, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, SUR)); return res.end(env.length ? env.join('\n') : 'rien');
     }
     if (/^(application\/json|text\/|multipart\/|application\/x-www-form)/i.test(req.headers['content-type'] || '')) { suivi.refuser('un envoi est arrivé sans fichier photo'); throw new Refus(415, 'un fichier photo est attendu'); } // un texte ne doit jamais être rangé comme une photo
@@ -145,7 +145,7 @@ async function api(req, res, u, p) {
     if (req.headers['content-length'] && n !== +req.headers['content-length']) { fs.rmSync(tmp, { force: true }); throw new Refus(400, 'envoi coupé'); }
     const ext = Object.entries({ '.heic': 'image/heic', '.jpg': 'image/jpeg', '.png': 'image/png', '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.gif': 'image/gif' }).find((x) => x[1] === ct);
     const vrai = signature(tmp) || (ext && ext[0]) || ''; let f = nom || 'photo'; if (!meta.type(f)) f += vrai || '.jpg';
-    const r = await mag.ranger(tmp, f, { q: 'raccourci', t, rk: trace, h: mes.h }); bilan = r; suivi.mesurer(mes.recu - t0 - mes.disque, mes.disque + Date.now() - mes.recu, n); if (!r.item.m) minis.demander(r.item.id); derniere('raccourci', r.nouveau); return oui({ nouveau: r.nouveau });
+    const r = await mag.ranger(tmp, f, { q: 'raccourci', t, rk: trace, h: mes.h }); bilan = r; preuve.recue(nom + '|' + brut); suivi.mesurer(mes.recu - t0 - mes.disque, mes.disque + Date.now() - mes.recu, n); if (!r.item.m) minis.demander(r.item.id); derniere('raccourci', r.nouveau); return oui({ nouveau: r.nouveau });
     } finally { suivi.finEnvoi(bilan); }
   }
   if (M !== 'GET' && M !== 'HEAD' && req.headers['x-sp'] !== '1') throw new Refus(403, 'demande refusée'); // aucune autre page web ne peut agir à notre place
@@ -230,7 +230,11 @@ async function api(req, res, u, p) {
     const e = await maj.etat(); if (!e.possible) throw new Refus(409, 'La mise à jour se fera toute seule.'); if (!e.neuve) throw new Refus(502, 'Impossible de vérifier les mises à jour pour le moment.');
     if (e.neuve !== e.ici) maj.demander(); return oui(await maj.etat());
   }
-  if (p === 'suivi' && M === 'GET') return oui(suivi.resume());
+  if (p === 'suivi' && M === 'GET') {
+    preuve.revoir((x) => { const brut = x.cle.slice(x.cle.lastIndexOf('|') + 1); return mag.dejaRaccourci(x.nom, { cle: x.t || (/\d/.test(brut) ? brut : undefined), t: x.t, precise: /\d:\d\d:\d\d/.test(brut) }); });
+    return oui(Object.assign(suivi.resume(), { preuve: preuve.resume() }));
+  }
+  if (p === 'suivi' && M === 'POST') { if ((await lireJson(req)).oublier) preuve.oublier(); return oui({ preuve: preuve.resume() }); } // seulement la liste affichée : aucune photo n'est touchée
   if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0, x = 0, vd = 0, ill = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) { vd++; continue; } if (i.x) { x++; continue; } if (i.m === 2) ill++; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ corbeille: x, versions: vd, illisibles: ill, photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif && minis.vus.size > minis.file.length ? 1 : 0), grandes: minis.grandes.length, paquet: { reste: paquet.actif ? paquet.reste : 0, ms: lecture.n > 9 ? Math.round(lecture.ms) : 0 }, dernier: R.dernier || {}, cle: R.cle, version: VERSION, visages: visages(), controle: (({ liste, ...x }) => x)(ctl.resume()) }); }
   if (p === 'cle' && M === 'POST') { R.cle = alea(24); sauverR(); return oui({ cle: R.cle }); }
   throw new Refus(404, 'inconnu');

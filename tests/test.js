@@ -125,6 +125,11 @@ test('raccourci rapide : une question pour toute la liste, dans l\'ordre, sans r
   const f = new FormData(); f.append('Noms', noms.join('\n')); f.append('Dates', dates.join('\n')); A.equal(await (await q('liste=1', f)).text(), 'rien', 'formulaire'); A.equal(await (await q('liste=1', JSON.stringify({ Noms: noms, Dates: dates.join(' ') }))).text(), 'rien', 'dates sur une ligne'); A.equal((await api('GET', 'suivi')).j.rejet, null);
   const nb0 = Object.keys((await liste()).i).length; A.equal((await q('nom=', JSON.stringify({ noms: 'a' }), { 'content-type': 'application/json' })).status, 415); A.equal(Object.keys((await liste()).i).length, nb0, 'un texte n\'est jamais rangé comme une photo'); A.equal((await q('liste=1', 'x')).status, 400); A.equal((await fetch(B + 'api/raccourci?liste=1', { method: 'POST', body: '{}' })).status, 401);
 });
+test('photos de l\'iPhone : le vrai raccourci, une photo manquante puis arrivée', async () => {
+  const u = (n) => B + 'api/raccourci?nom=' + n + '&date=2026-12-08T10:00:00%2B01:00', V = (n) => fetch(u(n) + '&total=2', { headers: { 'x-cle': cle } }).then((r) => r.text()), pr = async () => (await api('GET', 'suivi')).j.preuve;
+  const env = (n, b) => fetch(u(n), { method: 'POST', body: b, headers: { 'x-cle': cle, 'content-type': 'image/jpeg' } }); A.equal(await V('IMG_6101'), 'envoyer'); await env('IMG_6101', fs.readFileSync(photo('p1.jpg', 'red-navy'))); A.equal(await V('IMG_6102'), 'envoyer'); let p = await pr(); A.ok(p.liste.some((x) => x.nom === 'IMG_6102')); A.ok(!p.liste.some((x) => x.nom === 'IMG_6101')); A.equal(p.coupe || p.encours, true); const a0 = p.periode ? p.periode.a : 0; await dors(5);
+  await env('IMG_6102', fs.readFileSync(photo('p2.jpg', 'blue-navy'))); p = await pr(); A.ok(!p.liste.some((x) => x.nom === 'IMG_6102')); A.ok(p.periode.a > a0); A.ok(p.periode.de <= Date.UTC(2026, 11, 8, 10)); A.equal(p.coupe, false); await api('POST', 'suivi', { oublier: true }); A.equal((await pr()).manque, 0);
+});
 test('comparaison avec un ancien dossier : lecture seule, au doute on garde', async () => {
   const V = path.join(D, 'Photos'), met = (d, n, f) => { fs.mkdirSync(path.join(V, d), { recursive: true }); fs.copyFileSync(f, path.join(V, d, n)); }, X = (d) => ['-DateTimeOriginal=' + d], a = '2009 - Sortie', b = '2010-08 - Mer';
   const o1 = photo('V1.JPG', 'red-blue', X('2009:05:01 10:00:00')), o2 = photo('V2.JPG', 'green-blue', X('2009:05:01 10:01:00')), o3 = photo('V3.JPG', 'red-green', X('2009:05:01 10:02:00')), o4 = photo('V4.JPG', 'gold-navy', X('2010:08:01 10:00:00')), o5 = photo('V5.JPG', 'pink-tan');
@@ -444,4 +449,21 @@ test('visages : le rangement ne demande pas chaque fichier au disque, et le choi
   try { await p.tic(); await new Promise((r) => setTimeout(r, 200)); A.equal(await p.decoupe(id(5) + '-0'), p.chemin(id(5) + '-0')); } finally { fs.statSync = vrai; }
   A.equal(demandes, 0); A.deepEqual(coupes, [id(0) + '-0'], 'seul celui qui manque est découpé'); A.equal(p.liste().groupes.length, 6);
   const g = p.liste().groupes[0]; p.agir({ id: g.id, action: 'nom', nom: 'Zoé' }); clearTimeout(p.ts); await p.ecrire(true); A.equal(p.ecrit, false); const q = new Personnes({ prive: d, items, tmp: d }, {}); q.couper = p.couper; await q.tic(); A.equal(q.un(g.id).nom, 'Zoé'); A.equal(q.un(g.id).n, 10); A.deepEqual(fs.readdirSync(V).filter((x) => x.includes('.neuf')), []); clearTimeout(q.ts);
+});
+
+test('photos de l\'iPhone : sauvegardées seulement si le raccourci est allé au bout', () => {
+  const { Preuve } = require('../serveur/preuve'), { murale } = require('../serveur/meta'), d = path.join(SRC, 'preuve'); fs.mkdirSync(d, { recursive: true });
+  let p = new Preuve(d), T = Date.UTC(2026, 11, 20, 9); const J = 864e5, x = (n, j, la = true, total = 3) => ({ cle: 'IMG_' + n + '|' + j, nom: 'IMG_' + n, t: murale(T) - j * J, total, la }), R = () => p.resume(T);
+  A.equal(R().periode, null); p.demande(x(1, 2), T); p.demande(x(2, 1), T); A.equal(R().periode, null); A.equal(R().encours, true); p.demande(x(3, 0), T); A.deepEqual(R().periode, { de: murale(T) - 2 * J, a: murale(T) }); A.equal(R().manque, 0);
+  // une photo manque : rien de nouveau n'est prouvé tant qu'elle n'est pas arrivée
+  T += J / 2; const avant = R().periode.a; p.demande(x(3, 0.5), T); p.demande(x(4, 0.2, false), T); p.demande(x(5, 0), T); A.equal(R().periode.a, avant); A.deepEqual(R().liste.map((q) => q.nom), ['IMG_4']); p.recue(x(4, 0.2).cle, T); A.equal(R().periode.a, murale(T)); A.equal(R().manque, 0);
+  // coupé, puis relancé avec le même total alors que les photos ont changé : jamais un faux « tout est là »
+  T += J / 4; for (const n of [10, 11, 12]) p.demande(x(n, 0.1, true, 5), T); T += 6e4; const b = R().periode.a; for (const n of [13, 11]) p.demande(x(n, 0.1, true, 5), T); A.equal(R().periode.a, b); for (const n of [12, 14]) p.demande(x(n, 0.1, true, 5), T); A.equal(R().periode.a, b);
+  T += 5 * 60e3; A.equal(R().coupe, true); for (const n of [13, 11, 12, 14, 15]) p.demande(x(n, 0.1, true, 5), T); A.equal(R().periode.a, murale(T)); A.equal(R().coupe, false);
+  // sans total : rien n'est prouvé ; après une absence : un trou, sauf si le passage remonte assez loin
+  T += J / 4; const c = R().periode.a; p.demande(x(20, 0, true, 0), T); A.equal(R().sansTotal, true); A.equal(R().periode.a, c); T += 10 * J; p.demande(x(21, 1, true, 1), T); A.equal(R().trous.length, 1); A.equal(R().periode.de, murale(T) - J); p.sauver();
+  p = new Preuve(d); T += 6e4; p.liste([x(30, 60), x(31, 3), x(32, 0)], T); A.equal(R().trous.length, 0); A.equal(R().periode.de, murale(T) - 60 * J);
+  // effacée de l'iPhone avant d'être envoyée : le passage complet suivant ne la trouve plus
+  T += 6e4; p.demande(x(40, 0.5, false, 2), T); T += 20 * 60e3; p.demande(x(41, 1, true, 2), T); p.demande(x(42, 0, true, 2), T); A.equal(R().manque, 0);
+  p.demande(x(50, 0, false, 9), T + 1); A.equal(R().manque, 1); p.revoir((q) => q.nom === 'IMG_50'); A.equal(R().manque, 0);
 });

@@ -134,3 +134,6 @@ h1,h2,p{margin:0}
 #diapo.nu .dh,#diapo.nu .db,#diapo.fini .dh,#diapo.fini .db{opacity:0;pointer-events:none}#diapo.fini .scene{opacity:.35}#diapo.fini .dit{bottom:auto;top:50%;transform:translateY(-50%);pointer-events:auto}#diapo.fini .bloc{display:flex;flex-direction:column;gap:12px;margin-top:28px;text-shadow:none}
 @media(prefers-reduced-motion:reduce){#diapo .nette{animation:none}#diapo .vue{transition:none}}
 .tetec{position:relative;flex:none;width:84px}.tetec svg{position:absolute;right:-4px;bottom:-2px;width:28px;height:28px;padding:6px;border-radius:50%;background:var(--doux);box-shadow:0 0 0 3px var(--fond)}.tetes5 .une{outline:3px solid var(--bleu);outline-offset:-3px}.retirer .bouton:first-child{margin-left:0}.retirer .bouton:first-child,.retirer .bouton:first-child+.bouton{flex:1 1 0;padding:0 8px}
+.nuage i.ok,.nuage i.manque,.nuage i.vieux{right:0;top:auto;bottom:1px;width:19px;height:19px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:#1e7d45;color:#fff}.nuage i.manque,.nuage i.vieux{background:#b45309}.nuage i svg{width:12px;height:12px;stroke-width:3}
+.iph strong{display:flex;align-items:center;gap:8px}.iph strong svg{flex:none;width:24px;height:24px}.iph .bouton{margin-top:14px}
+#feuille h2{margin:20px 0 8px;font-size:18px;font-weight:600}
