@@ -27,7 +27,9 @@ const OB = {
   },
   // où en est la Freebox, en une phrase
   etat: (e) => (e && e.etat !== 'prevu' ? PE.nuit(e) : e && e.cause ? 'En attente : ' + e.cause : 'Commence toute seule d\'ici 20 minutes'),
-  ligne: (e) => (e ? ligne('loupe', 'Reconnaissance des images', OB.etat(e), '', 'id="obj"') : ''),
+  // tout est regardé : la ligne n'a plus rien à dire. Quelques photos du jour ne la font pas revenir, sauf si le travail est arrêté ou n'avance plus depuis deux jours
+  utile(e) { const reste = Math.max(0, (e.total || 0) - (e.faits || 0)); return !e.total || (reste > 0 && (reste > 200 || !!e.stop || e.etat === 'abandon' || e.etat === 'arret' || e.vu > 2 * 864e5)); },
+  ligne: (e) => (e && OB.utile(e) ? ligne('loupe', 'Reconnaissance des images', OB.etat(e), '', 'id="obj"') : ''),
   bilan(e) {
     const reste = Math.max(0, (e.total || 0) - (e.faits || 0)), heures = e.ms && reste ? Math.ceil(reste * e.ms / 3600e3) : 0, coupe = e.stop || e.etat === 'abandon';
     feuille(`<h1>Reconnaissance des images</h1><div class="lignes" style="padding:14px 0">${ligne('lune', OB.etat(e), heures && !coupe ? 'Encore environ ' + pl(heures, 'heure') + ' de travail au calme' : '')}${e.ms ? ligne('horloge', (e.ms / 1000).toFixed(1).replace('.', ',') + ' s par photo', e.libreMin ? nb(e.memoire) + ' Mo de mémoire utilisés, ' + nb(e.libreMin) + ' Mo encore libres' : '') : ''}</div><p>Ta Freebox regarde chaque photo et note ce qu'il y a dessus : une plage, un chien, de la neige, un gâteau. Dans la Recherche, tu peux ensuite écrire un prénom suivi d'un de ces mots, avec une ville ou une année.</p><p>Elle se trompe parfois. Tout se passe chez toi, rien n'est envoyé ailleurs. Les caméras, les visages et le contrôle des fichiers passent avant.</p><div class="bloc"><button class="bouton${coupe ? '' : ' clair'}" id="oa">${coupe ? 'Reprendre' : 'Arrêter'}</button></div>`, (f) => {
