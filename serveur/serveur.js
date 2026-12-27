@@ -225,10 +225,12 @@ async function api(req, res, u, p) {
   if (p === 'fichiers' && M === 'GET') return oui(dep.fichiers(u.searchParams.get('q'))); // cherche un nom, photos cachées et corbeille comprises
   if (p === 'controle' && M === 'GET') return oui(ctl.resume());
   if (p === 'villes' && M === 'GET') return oui({ villes: require('./lieux').villes(String(u.searchParams.get('q') || '').slice(0, 80)) });
+  if (p === 'personnes' && M === 'GET' && u.searchParams.has('photo')) { const id = u.searchParams.get('photo'); if (!mag.items.has(id)) throw new Refus(404, 'Cette photo n\'existe plus.'); return oui(pers.sur(id)); }
   if (p === 'personnes' && M === 'GET') { pers.tic(); return oui(Object.assign(pers.liste(), { nuit: visages() })); }
   if ((m = /^personnes\/([0-9]{1,9})$/.exec(p)) && M === 'GET') { if (u.searchParams.has('ids')) { const g = pers.groupes.get(+m[1]); if (!g) throw new Refus(404, 'Ce groupe n\'existe plus.'); return oui({ ids: pers.ids(g) }); } const g = pers.un(m[1], u.searchParams.get('v')); if (!g) throw new Refus(404, 'Ce groupe n\'existe plus.'); return oui({ groupe: g }); }
   if (p === 'personnes' && M === 'POST') {
     const o = await lireJson(req); if (o.action === 'analyse') { consigner(VIS, o.arret); return oui({ nuit: visages() }); }
+    if (o.action === 'ajouter') { const r = pers.ajouterMain(o); if (!r) throw new Refus(400, 'Ce visage ne peut pas être ajouté.'); return oui({ groupe: pers.vue(r.g), visage: r.v, neuf: r.neuf }); }
     const g = pers.agir(o); return oui({ groupe: g ? pers.vue(g) : null });
   }
   if (p === 'objets' && M === 'GET') { const mot = u.searchParams.get('mot'); if (mot === null) return oui({ mots: await objets.liste(), nuit: objetsBilan() }); const ids = await objets.ids(mot); if (!ids) throw new Refus(404, 'Ce mot n\'est pas dans la liste.'); return oui({ ids }); }
