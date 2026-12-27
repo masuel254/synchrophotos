@@ -329,6 +329,10 @@ test('lieu de plusieurs photos : ville écrite en lettres, nom choisi gardé, an
   A.equal((await api('POST', 'photos', { ids: l, action: 'lieu', la: v.la, lo: v.lo, v: v.v })).j.nombre, 3); A.ok((await par()).every((i) => i.v === v.v && i.la === v.la)); await api('POST', 'photos', { ids: l, action: 'lieu', la: v.la, lo: v.lo, v: 'Ville inventée' }); A.ok((await par()).every((i) => i.v && i.v !== 'Ville inventée'));
   await api('POST', 'photos', { ids: l, action: 'lieu', sans: 1 }); A.ok((await par()).every((i) => i.la === undefined && i.v === undefined && i.c === undefined)); A.equal((await api('POST', 'photos', { ids: l, action: 'lieu', la: 200, lo: 0 })).s, 400);
 });
+test('légende : écrite, corrigée, enlevée, gardée après un redémarrage', async () => {
+  const i = (await liste()).i['IMG_0001.JPG'], lire = async () => (await liste()).i['IMG_0001.JPG'].ds, poser = (ds) => api('POST', 'photos', { ids: [i.id], action: 'legende', ds });
+  A.equal((await poser('  Le phare\nau couchant ')).s, 200); A.equal(await lire(), 'Le phare\nau couchant'); await arreter(); await demarrer(); A.equal(await lire(), 'Le phare\nau couchant'); await poser(''); A.equal(await lire(), undefined); if (i.ds) await poser(i.ds);
+});
 test('pivoter : vignettes, écran, partage et visages dans le bon sens, fichier d\'origine intact', async () => {
   const f = path.join(SRC, 'PIV_1.jpg'); sh('convert', '-size', '800x600', 'xc:red', '-fill', 'blue', '-draw', 'rectangle 0,0 399,599', f); const r = await envoyer(f, 'PIV_1.jpg'), id = r.j.item.id; for (let k = 0; k < 400 && (await liste()).i['PIV_1.jpg'].m !== 1; k++) await dors(100);
   const voir = async (u) => { const q = await fetch(B + u, { headers: { cookie } }); A.equal(q.status, 200, u); const o = path.join(SRC, 'piv-vu.jpg'); fs.writeFileSync(o, Buffer.from(await q.arrayBuffer())); const px = (x, y) => sh('convert', o, '-format', '%[fx:p{' + x + '*w,' + y + '*h}.b>0.5?1:0]', 'info:').toString(); return [sh('identify', '-format', '%wx%h', o).toString(), px(0.5, 0.1), px(0.5, 0.9), px(0.1, 0.5)]; };
