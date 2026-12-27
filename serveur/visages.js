@@ -74,6 +74,11 @@ class Chercheur {
 // ---------- Ce que l'on surveille ----------
 const PLEIN = 'Mémoire presque pleine : ';
 const lisible = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { return ''; } };
+// un gros fichier, ligne par ligne, par morceaux : lu d'un coup, il prenait des dizaines de Mo pour rien. Une dernière ligne sans fin de ligne est rendue aussi.
+function lignes(f, voir) {
+  let h; try { h = fs.openSync(f, 'r'); } catch (e) { return; }
+  try { const b = Buffer.alloc(1 << 18); let r = Buffer.alloc(0); for (let n; (n = fs.readSync(h, b, 0, b.length, null)) > 0;) { const m = Buffer.concat([r, b.subarray(0, n)]); let p = 0; for (let q; (q = m.indexOf(10, p)) >= 0; p = q + 1) voir(m.toString('utf8', p, q)); r = Buffer.from(m.subarray(p)); } if (r.length) voir(r.toString('utf8')); } finally { fs.closeSync(h); }
+}
 const dispo = () => Math.round((+(/MemAvailable:\s+(\d+)/.exec(lisible('/proc/meminfo')) || [])[1] || 0) / 1024); // Mo encore libres dans la machine
 const groupe = () => '/sys/fs/cgroup' + ((/^0::(.*)$/m.exec(lisible('/proc/self/cgroup')) || [])[1] || '/introuvable');
 const memoire = () => Math.round((+lisible(groupe() + '/memory.peak') || +lisible(groupe() + '/memory.current') || process.memoryUsage().rss) / 1048576);
@@ -87,7 +92,7 @@ const dors = (ms) => new Promise((r) => setTimeout(r, ms));
 const aVoir = (o) => o.k === 'p' && !o.z && !o.x && !o.vd && !/\.(png|gif)$/i.test(o.n);
 // toutes les photos à regarder, la plus récente d'abord (celles de la veille passent donc avant la suite des anciennes)
 function choisir(catalogue, voulue = aVoir) {
-  const m = new Map(); for (const l of lisible(catalogue).split('\n')) { if (!l) continue; let o; try { o = JSON.parse(l); } catch (e) { continue; } if (o.id) { if (o.m === 1 && voulue(o)) m.set(o.id, [o.t, o.ro ? o.id + '/' + o.ro : o.id]); else m.delete(o.id); } }
+  const m = new Map(); lignes(catalogue, (l) => { if (!l) return; let o; try { o = JSON.parse(l); } catch (e) { return; } if (o.id) { if (o.m === 1 && voulue(o)) m.set(o.id, [o.t, o.ro ? o.id + '/' + o.ro : o.id]); else m.delete(o.id); } });
   return [...m.values()].sort((a, b) => b[0] - a[0]).map((x) => x[1]); // photo pivotée : « id/90 », à regarder de nouveau dans le bon sens
 }
 // cadre trouvé dans l'image pivotée, ramené à l'image d'origine (x, y, largeur, hauteur, de 0 à 1)
@@ -106,7 +111,7 @@ const VISAGES = {
   faire: async (c, f, id, ro) => ({ id, ro, f: (await c.visages(f)).map((g) => Object.assign(g, { b: redresse(g.b, ro), v: coder(g.v) })) }),
 };
 
-async function analyser({ racine, moteur, tache = VISAGES, duree = 4.75 * 3600e3, pause = 30000, minDepart = 380, minMarche = 90, chercheur }) {
+async function analyser({ racine, moteur, tache = VISAGES, duree = 4.75 * 3600e3, pause = 30000, minDepart = 300, minMarche = 90, chercheur }) {
   const debut = Date.now(), prive = path.join(racine, '.synchro'), dos = path.join(prive, tache.dossier), etatF = path.join(dos, 'etat.json'), res = path.join(dos, tache.fichier), mini = path.join(prive, 'mini');
   fs.mkdirSync(dos, { recursive: true }); let e = {}; try { e = JSON.parse(fs.readFileSync(etatF, 'utf8')); } catch (x) { /* première nuit */ }
   if (e.v !== 2) e = { v: 2, memoire: e.memoire, ms: e.ms, cpu: e.cpu, soucis: 0, nuits: 0 }; // l'essai sur 100 photos est fini : maintenant, toutes
@@ -120,7 +125,7 @@ async function analyser({ racine, moteur, tache = VISAGES, duree = 4.75 * 3600e3
   const c0 = consigne(dos); if (c0.arret) return e; if (c0.t > (e.repris || 0)) Object.assign(e, { soucis: 0, apres: 0, repris: c0.t }); if (occupe() || e.apres > Date.now()) return e; rythme(e);
   if (e.soucis >= ESSAIS) { sauver({ etat: 'abandon', raison: e.raison || 'Interrompu ' + ESSAIS + ' fois de suite.' }); return e; } // coupé à chaque fois, par exemple par la limite de mémoire
   tache.preparer(dos); const vus = new Set(); let rates = 0, visages = 0, avec = 0;
-  for (const l of lisible(res).split('\n')) { const m = /^\{"id":"([^"]+)"(?:,"ro":(\d+))?/.exec(l), q = m && (m[2] ? m[1] + '/' + m[2] : m[1]); if (!m || !l.endsWith('}') || vus.has(q)) continue; vus.add(q); if (l.includes('"rate":1')) rates++; const n = tache.compte(l); visages += n; if (n) avec++; }
+  lignes(res, (l) => { const m = /^\{"id":"([^"]+)"(?:,"ro":(\d+))?/.exec(l), q = m && (m[2] ? m[1] + '/' + m[2] : m[1]); if (!m || !l.endsWith('}') || vus.has(q)) return; vus.add(Buffer.from(q).toString()); /* une copie : sinon chaque identifiant garde toute sa ligne en mémoire */ if (l.includes('"rate":1')) rates++; const n = tache.compte(l); visages += n; if (n) avec++; });
   const toutes = tache.choisir(path.join(prive, 'catalogue.jsonl')), ids = toutes.filter((id) => !vus.has(id)); let faits = toutes.length - ids.length;
   const bilan = () => ({ total: toutes.length, faits, rates, visages, avec, memoire: Math.max(e.memoire || 0, memoire()) });
   if (!ids.length) { sauver(Object.assign({ etat: 'fini', raison: '', fin: Date.now(), pause: false, soucis: 0, apres: 0 }, bilan())); return e; }
@@ -128,7 +133,7 @@ async function analyser({ racine, moteur, tache = VISAGES, duree = 4.75 * 3600e3
   if (!ids.some((id) => fs.existsSync(image(id)))) return cale(); // leurs images d'écran ne sont pas encore faites
   const libre = dispo(); sauver(Object.assign({ etat: 'marche', raison: '', apres: Date.now() + DELAI, nuits: (e.nuits || 0) + 1, soucis: (e.soucis || 0) + 1, libreDepart: libre, libreMin: libre }, bilan()));
   process.once('SIGTERM', () => { e.apres = 0; e.soucis = Math.max(0, e.soucis - 1); arreter('Interrompu.'); process.exit(0); });
-  if (libre < minDepart) return serre('Pas assez de mémoire libre : ' + libre + ' Mo.');
+  if (libre < minDepart) return serre('La mémoire est prise par autre chose, ' + libre + ' Mo libres sur les ' + minDepart + ' nécessaires.');
   let cam = Infinity; for (let k = 0; k < 3; k++) { cam = Math.min(cam, cameras()); await dors(pause / 15); } sauver({ cameras: cam });
   if (vus.size) fs.appendFileSync(res, '\n'); // après une coupure, repartir sur une ligne propre
   let manque = 0, vu = 0; const garde = () => { // rend une raison d'arrêter, ou rien

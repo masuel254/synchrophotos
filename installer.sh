@@ -171,7 +171,7 @@ RequiresMountsFor="$MNT"
 Type=oneshot
 Environment=TZ=Europe/Paris SP_MOTEUR=/opt/synchrophotos-visages
 Environment="SP_DOSSIER=$D"
-ExecStart=/usr/bin/node --max-old-space-size=120 /opt/synchrophotos/serveur/visages.js
+ExecStart=/usr/bin/node --max-old-space-size=96 /opt/synchrophotos/serveur/visages.js
 TimeoutStartSec=5h
 Nice=19
 IOSchedulingClass=idle
@@ -220,7 +220,7 @@ objets() {
     rm -f "$P"
   fi
   # la même fiche que pour les visages, avec moins de mémoire
-  sed -e 's/reconnaissance des personnes/ce qu'"'"'il y a sur les photos/' -e 's|^Environment=TZ=.*|& SP_IMAGE=/opt/synchrophotos-objets/image-v1.onnx SP_MIN_DEPART=330|' -e 's|serveur/visages.js|serveur/objets.js|' \
+  sed -e 's/reconnaissance des personnes/ce qu'"'"'il y a sur les photos/' -e 's|^Environment=TZ=.*|& SP_IMAGE=/opt/synchrophotos-objets/image-v1.onnx SP_MIN_DEPART=290|' -e 's|serveur/visages.js|serveur/objets.js|' \
     -e 's/^MemoryHigh=.*/MemoryHigh=260M/' -e 's/^MemoryMax=.*/MemoryMax=300M/' -e "s|^ReadWritePaths=.*|ReadWritePaths=\"$ETATO\"|" $T/visages.service > $T/objets.service
   sed -e 's/reconnaissance des personnes/ce qu'"'"'il y a sur les photos/' -e 's|:07/20|:17/20|' $T/visages.timer > $T/objets.timer
   [ -f "$ETATO/etat.json" ] || echo '{"etat":"prevu"}' > "$ETATO/etat.json"
