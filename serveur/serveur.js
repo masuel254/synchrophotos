@@ -21,11 +21,19 @@ const VIS = path.join(mag.prive, 'visages');
 // Les images d'écran qui se préparent ne la retiennent pas : après de gros dépôts, il y en a pour des heures, et les deux avancent ensemble.
 const retenue = () => (suivi.repos() < 60e3 ? 'des photos arrivent de l\'iPhone' : dep.actif === 'rangement' ? 'un dépôt Google est en train d\'être rangé' : imp.actif ? 'un import est en cours' : rep.actif || comp.actif ? 'l\'ancien dossier est en cours de lecture' : ''); // regarder ses photos ne l'arrête pas : elle est en toute dernière priorité et ne lit qu'une petite image à la fois
 setInterval(() => { minis.partage = visEnCours; try { const f = path.join(VIS, 'etat.json'); visEnCours = Date.now() - fs.statSync(f).mtimeMs < 3 * 60e3 && JSON.parse(fs.readFileSync(f, 'utf8')).etat === 'marche'; } catch (e) { visEnCours = false; } if (retenue() && fs.existsSync(VIS)) fs.writeFile(path.join(VIS, 'occupe'), '', () => {}); }, 20e3);
-const consigne = () => { try { return JSON.parse(fs.readFileSync(path.join(VIS, 'consigne.json'), 'utf8')); } catch (e) { return {}; } };
-const { aVoir, rythme } = require('./visages');
+const consigne = (dos) => { try { return JSON.parse(fs.readFileSync(path.join(dos, 'consigne.json'), 'utf8')); } catch (e) { return {}; } };
+const { aVoir, rythme } = require('./visages'), { Objets, TACHE, aRegarder } = require('./objets');
+const consigner = (dos, arret) => { fs.mkdirSync(dos, { recursive: true }); fs.writeFileSync(path.join(dos, 'consigne.json'), JSON.stringify({ arret: !!arret, t: Date.now() })); };
 const pers = new (require('./personnes').Personnes)(mag, minis, { occupe: () => suivi.repos() < 60e3 || Date.now() - lecture.t < 3000 || minis.presse.size > 0 || dep.actif === 'rangement' });
-const visages = () => { try { const e = JSON.parse(fs.readFileSync(path.join(VIS, 'etat.json'), 'utf8')); delete e.ids; delete e.detail; e.age = Date.now() - (e.tic || 0); e.vu = e.der ? Date.now() - e.der : null; e.cause = retenue(); e.images = 0; e.stop = !!consigne().arret; { e.v = 2; rythme(e); e.faits = e.faits || 0; e.total = 0; for (const i of mag.items.values()) if (i.m !== 2 && aVoir(i)) { e.total++; if (!i.m || i.mp) e.images++; } e.total = Math.max(e.total, e.faits); if (e.etat === 'fini' && e.total > e.faits) e.etat = 'attente'; } return e; } // le total compte aussi les photos arrivées depuis la dernière nuit
+// bilan d'un des deux programmes ; « voulue » : les photos qu'il doit regarder. Le total compte aussi celles arrivées depuis son dernier passage.
+const bilanDe = (dos, voulue, cause) => { try { const e = JSON.parse(fs.readFileSync(path.join(dos, 'etat.json'), 'utf8')); delete e.ids; delete e.detail; e.age = Date.now() - (e.tic || 0); e.vu = e.der ? Date.now() - e.der : null; e.stop = !!consigne(dos).arret; e.v = 2; rythme(e); e.faits = e.faits || 0; e.images = 0; e.total = 0; for (const i of mag.items.values()) if (i.m !== 2 && voulue(i)) { e.total++; if (!i.m || i.mp) e.images++; } e.total = Math.max(e.total, e.faits); if (e.etat === 'fini' && e.total > e.faits) e.etat = 'attente'; e.cause = cause(e); return e; }
   catch (e) { return null; } };
+const visages = () => bilanDe(VIS, aVoir, retenue);
+// Ce qu'il y a sur les photos (objets.js) : même principe, et tout le reste passe avant. Les visages comptent comme finis quand il ne leur manque que quelques photos.
+const objets = new Objets(mag), OBJ = path.join(mag.prive, TACHE.dossier);
+const avantObjets = () => { let c = retenue(); if (c) return c; if (minis.file.length || minis.grandes.length) return 'la Freebox prépare encore des images'; const v = visages(); if (visEnCours || (v && !v.stop && v.etat !== 'abandon' && v.total - v.faits > 20)) return 'la reconnaissance des personnes passe avant'; c = ctl.resume(); return c.total - c.faits > 20 ? 'le contrôle des fichiers passe avant' : ''; };
+const objetsBilan = () => bilanDe(OBJ, aRegarder, avantObjets);
+setInterval(() => { if (fs.existsSync(OBJ) && avantObjets()) fs.writeFile(path.join(OBJ, 'occupe'), '', () => {}); }, 20e3).unref();
 setInterval(() => { if (!pers.occupe()) pers.tic(); }, 60e3).unref(); // les visages trouvés dans la journée sont regroupés et découpés au calme, avant que l'on ouvre la page
 imp.ancien = (nom) => { const a = mag.albumNomme(nom); return a && [...rep.albums.values()].includes(a.id) ? a : null; };
 
@@ -220,9 +228,11 @@ async function api(req, res, u, p) {
   if (p === 'personnes' && M === 'GET') { pers.tic(); return oui(Object.assign(pers.liste(), { nuit: visages() })); }
   if ((m = /^personnes\/([0-9]{1,9})$/.exec(p)) && M === 'GET') { if (u.searchParams.has('ids')) { const g = pers.groupes.get(+m[1]); if (!g) throw new Refus(404, 'Ce groupe n\'existe plus.'); return oui({ ids: pers.ids(g) }); } const g = pers.un(m[1], u.searchParams.get('v')); if (!g) throw new Refus(404, 'Ce groupe n\'existe plus.'); return oui({ groupe: g }); }
   if (p === 'personnes' && M === 'POST') {
-    const o = await lireJson(req); if (o.action === 'analyse') { fs.mkdirSync(VIS, { recursive: true }); fs.writeFileSync(path.join(VIS, 'consigne.json'), JSON.stringify({ arret: !!o.arret, t: Date.now() })); return oui({ nuit: visages() }); }
+    const o = await lireJson(req); if (o.action === 'analyse') { consigner(VIS, o.arret); return oui({ nuit: visages() }); }
     const g = pers.agir(o); return oui({ groupe: g ? pers.vue(g) : null });
   }
+  if (p === 'objets' && M === 'GET') { const mot = u.searchParams.get('mot'); if (mot === null) return oui({ mots: await objets.liste(), nuit: objetsBilan() }); const ids = await objets.ids(mot); if (!ids) throw new Refus(404, 'Ce mot n\'est pas dans la liste.'); return oui({ ids }); }
+  if (p === 'objets' && M === 'POST') { consigner(OBJ, (await lireJson(req)).arret); return oui({ nuit: objetsBilan() }); }
   if (p === 'depot/periode' && M === 'POST') { const o = await lireJson(req); return oui(dep.periode((Array.isArray(o.ids) ? o.ids : []).slice(0, 5000).map(String))); }
   if (p === 'depot' && M === 'POST') { dep.regler(await lireJson(req)); return oui(dep.resume()); }
   if (p === 'maj' && M === 'GET') return oui(await maj.etat());
@@ -235,7 +245,7 @@ async function api(req, res, u, p) {
     return oui(Object.assign(suivi.resume(), { preuve: preuve.resume() }));
   }
   if (p === 'suivi' && M === 'POST') { if ((await lireJson(req)).oublier) preuve.oublier(); return oui({ preuve: preuve.resume() }); } // seulement la liste affichée : aucune photo n'est touchée
-  if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0, x = 0, vd = 0, ill = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) { vd++; continue; } if (i.x) { x++; continue; } if (i.m === 2) ill++; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ corbeille: x, versions: vd, illisibles: ill, photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif && minis.vus.size > minis.file.length ? 1 : 0), grandes: minis.grandes.length, paquet: { reste: paquet.actif ? paquet.reste : 0, ms: lecture.n > 9 ? Math.round(lecture.ms) : 0 }, dernier: R.dernier || {}, cle: R.cle, version: VERSION, visages: visages(), controle: (({ liste, ...x }) => x)(ctl.resume()) }); }
+  if (p === 'reglages' && M === 'GET') { let s = 0, n = 0, v = 0, lv = 0, x = 0, vd = 0, ill = 0; for (const i of mag.items.values()) if (!i.z) { s += i.s; if (i.vd) { vd++; continue; } if (i.x) { x++; continue; } if (i.m === 2) ill++; if (i.lv) lv++; else if (i.k === 'v') v++; else n++; } const st = fs.statfsSync(RACINE); return oui({ corbeille: x, versions: vd, illisibles: ill, photos: n, videos: v, live: lv, octets: s, libre: st.bavail * st.bsize, total: st.blocks * st.bsize, reserve: RESERVE, minis: minis.file.length + (minis.actif && minis.vus.size > minis.file.length ? 1 : 0), grandes: minis.grandes.length, paquet: { reste: paquet.actif ? paquet.reste : 0, ms: lecture.n > 9 ? Math.round(lecture.ms) : 0 }, dernier: R.dernier || {}, cle: R.cle, version: VERSION, visages: visages(), objets: objetsBilan(), controle: (({ liste, ...x }) => x)(ctl.resume()) }); }
   if (p === 'cle' && M === 'POST') { R.cle = alea(24); sauverR(); return oui({ cle: R.cle }); }
   throw new Refus(404, 'inconnu');
 }

@@ -47,7 +47,7 @@ if [ "$NEUVE" != "$ICI" ]; then
   fi
   curl -fsSL --max-time 300 "$SRC" -o $T/a.tgz && mkdir $T/x && tar -xzf $T/a.tgz -C $T/x --strip-components=1 --wildcards '*/serveur/*' '*/docs/*' || fin "téléchargement incomplet"
   N=$T/n; mkdir $N && mv $T/x/serveur $N/serveur && mv $T/x/docs $N/appli || fin "téléchargement incomplet"
-  for f in serveur/serveur.js serveur/lieux.tsv appli/index.html appli/app.js appli/albums.js appli/personnes.js appli/fichiers.js appli/diapo.js appli/montage.js; do [ -s $N/$f ] || fin "fichier manquant : $f"; done
+  for f in serveur/serveur.js serveur/lieux.tsv appli/index.html appli/app.js appli/albums.js appli/personnes.js appli/fichiers.js appli/diapo.js appli/objets.js appli/montage.js serveur/objets.js serveur/mots.json; do [ -s $N/$f ] || fin "fichier manquant : $f"; done
   for f in $N/serveur/*.js $N/appli/*.js; do node --check "$f" || fin "fichier invalide : $f"; done
   if [ -d $OPT ] && occupe; then fin "copie en cours, mise à jour reportée"; fi   # une copie a pu commencer pendant le téléchargement
   rm -rf $OPT.neuf $OPT.avant; mkdir -p "$(dirname $OPT)"; mkdir $OPT.neuf; cp -r $N/serveur $N/appli $OPT.neuf/
@@ -206,6 +206,30 @@ FIN
   local C=0 u; for u in service timer; do cmp -s $T/visages.$u $UNITS/synchrophotos-visages.$u || { install -m 644 $T/visages.$u $UNITS/synchrophotos-visages.$u; C=1; }; done
   [ $C = 0 ] || { systemctl daemon-reload; systemctl enable synchrophotos-visages.timer >/dev/null 2>&1; systemctl restart synchrophotos-visages.timer; }
 }
+# Ce qu'il y a sur les photos (plage, chien, neige…) : le même moteur, avec un autre modèle. Passe après les visages.
+OBJ=$Z/opt/synchrophotos-objets; ETATO="$D/.synchro/objets"; MODELE="${SP_MODELE:-https://raw.githubusercontent.com/masuel254/synchrophotos/modeles/image-v1.onnx}"
+objets() {
+  local N P="$ETATO/modele.tmp" C=0 u
+  [ -f $VIS/pret ] || return 1
+  mkdir -p "$ETATO"
+  if [ ! -f $OBJ/image-v1.onnx ]; then
+    N=$(cat $OBJ.essais 2>/dev/null || echo 0); [ "$N" -lt 3 ] || return 1
+    echo $((N + 1)) > $OBJ.essais
+    [ "$(df -Pm "$Z/opt" | awk 'NR==2{print $4}')" -gt 250 ] || return 1
+    prendre "$MODELE" "$P" dc26bab53bf9f6a1d5beb1ba63322fbe8f02f1165e2f560562188e55cb3f326b && mkdir -p $OBJ && cp "$P" $OBJ/neuf && mv $OBJ/neuf $OBJ/image-v1.onnx || { rm -f "$P" $OBJ/neuf; return 1; }
+    rm -f "$P"
+  fi
+  # la même fiche que pour les visages, avec moins de mémoire
+  sed -e 's/reconnaissance des personnes/ce qu'"'"'il y a sur les photos/' -e 's|^Environment=TZ=.*|& SP_IMAGE=/opt/synchrophotos-objets/image-v1.onnx SP_MIN_DEPART=330|' -e 's|serveur/visages.js|serveur/objets.js|' \
+    -e 's/^MemoryHigh=.*/MemoryHigh=260M/' -e 's/^MemoryMax=.*/MemoryMax=300M/' -e "s|^ReadWritePaths=.*|ReadWritePaths=\"$ETATO\"|" $T/visages.service > $T/objets.service
+  sed -e 's/reconnaissance des personnes/ce qu'"'"'il y a sur les photos/' -e 's|:07/20|:17/20|' $T/visages.timer > $T/objets.timer
+  [ -f "$ETATO/etat.json" ] || echo '{"etat":"prevu"}' > "$ETATO/etat.json"
+  for u in service timer; do cmp -s $T/objets.$u $UNITS/synchrophotos-objets.$u || { install -m 644 $T/objets.$u $UNITS/synchrophotos-objets.$u; C=1; }; done
+  [ $C = 0 ] || { systemctl daemon-reload; systemctl enable synchrophotos-objets.timer >/dev/null 2>&1; systemctl restart synchrophotos-objets.timer; }
+}
 # Pas pendant un envoi, ni quand quelqu'un attend devant le bouton « Mettre à jour maintenant » : la minuterie suivante s'en charge.
-[ "${1:-}" = suite ] || occupe || visages || echo "SynchroPhotos : recherche des visages non installée"
+if [ "${1:-}" != suite ] && ! occupe; then
+  visages || echo "SynchroPhotos : recherche des visages non installée"
+  objets || echo "SynchroPhotos : reconnaissance des images non installée"
+fi
 fin "en marche ($(tr -d '{}"\n' < $OPT/appli/version.json))"

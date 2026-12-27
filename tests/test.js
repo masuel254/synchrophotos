@@ -278,6 +278,11 @@ test('personnes : page servie à la personne connectée seulement, visage décou
   }
   A.equal((await api('POST', 'personnes', { action: 'analyse', arret: true })).j.nuit.stop, true); A.equal((await api('POST', 'personnes', { action: 'analyse', arret: false })).j.nuit.stop, false);
 });
+test('objets : servis à la personne connectée seulement, arrêt et reprise', async () => {
+  const o = path.join(RAC, '.synchro', 'objets'), i = Object.values((await liste()).i).find((q) => q.k === 'p' && q.m === 1 && !q.x && !q.z); fs.mkdirSync(o, { recursive: true }); fs.writeFileSync(path.join(o, 'etat.json'), '{"etat":"prevu"}'); fs.writeFileSync(path.join(o, 'mots.jsonl'), JSON.stringify({ id: i.id, l: 'plage,mer' }) + '\n');
+  A.equal((await fetch(B + 'api/objets')).status, 401); const r = (await api('GET', 'objets')).j; A.equal(r.mots.find((q) => q.m[0] === 'plage').c, i.id); A.ok(r.nuit.total > 0); A.deepEqual((await api('GET', 'objets?mot=' + encodeURIComponent('plage'))).j.ids, [i.id]); A.equal((await api('GET', 'objets?mot=x')).s, 404);
+  A.equal((await api('POST', 'objets', { arret: true })).j.nuit.stop, true); A.equal((await api('POST', 'objets', { arret: false })).j.nuit.stop, false); A.equal((await api('GET', 'reglages')).j.objets.faits, 0);
+});
 test('albums Google repris après coup : les photos déposées avant entrent dans leur album, sans doublon, avec leur vraie date', async () => {
   const DEP = path.join(RAC, 'Depot Google'), W = path.join(SRC, 'alb'), G = path.join(W, 'Takeout/Google Photos'), attendre = async (f) => { for (let k = 0; k < 200; k++) { await dors(200); if (await f()) return; } A.fail('trop long'); }; for (const d of [W, path.join(G, 'Ski'), path.join(G, 'Plage')]) fs.mkdirSync(d, { recursive: true });
   const a = photo('AL_1.JPG', 'red-yellow', ['-DateTimeOriginal=2016:02:03 10:00:00']), b = photo('AL_2.jpg', 'blue-white'), c = photo('AL_3.JPG', 'green-pink', ['-DateTimeOriginal=2016:02:05 10:00:00']), z = photo('AL_4.jpg', 'gray-pink'); for (const f of [a, b, c]) fs.copyFileSync(f, path.join(W, path.basename(f)));
@@ -466,4 +471,22 @@ test('photos de l\'iPhone : sauvegardées seulement si le raccourci est allé au
   // effacée de l'iPhone avant d'être envoyée : le passage complet suivant ne la trouve plus
   T += 6e4; p.demande(x(40, 0.5, false, 2), T); T += 20 * 60e3; p.demande(x(41, 1, true, 2), T); p.demande(x(42, 0, true, 2), T); A.equal(R().manque, 0);
   p.demande(x(50, 0, false, 9), T + 1); A.equal(R().manque, 1); p.revoir((q) => q.nom === 'IMG_50'); A.equal(R().manque, 0);
+});
+test('objets : photos rangées sous des mots, visages d\'abord, reprise, liste de mots changée sans tout revoir', async () => {
+  const { analyser } = require('../serveur/visages'), { TACHE, Objets, etiquettes, mots, petits, FICHE } = require('../serveur/objets'), L = mots(), vers = (...m) => petits(Array.from({ length: 512 }, (_, k) => m.reduce((s, x) => s + L.W[L.noms.indexOf(x) * 512 + k], 0)));
+  A.ok(etiquettes(vers('chien')).includes('chien')); { const e = etiquettes(vers('plage', 'chien')); A.ok(e.includes('plage') && e.includes('chien') && !e.includes('neige'), e.join()); } A.equal(new Set(L.tous.flat()).size, L.tous.flat().length, 'un mot ne mène qu\'à un endroit');
+  const d = path.join(SRC, 'objets'), p = path.join(d, '.synchro'), o = path.join(p, 'objets'), V = path.join(p, 'visages'), ids = Array.from({ length: 5 }, (_, k) => 'cd' + String(k).padStart(18, '0')); fs.mkdirSync(path.join(p, 'mini', 'cd'), { recursive: true }); fs.mkdirSync(V);
+  const items = ids.map((id, k) => ({ id, n: k + (k === 1 ? '.mov' : '.jpg'), k: k === 1 ? 'v' : 'p', m: 1, t: k, lv: k === 4 ? 1 : undefined, x: k === 3 ? 1 : undefined })); items.forEach((i) => fs.writeFileSync(path.join(p, 'mini', 'cd', i.id + '-m.jpg'), 'x')); fs.writeFileSync(path.join(p, 'catalogue.jsonl'), items.map((i) => JSON.stringify(i)).join('\n') + '\n');
+  const vus = [], quoi = { [ids[0]]: vers('chien'), [ids[1]]: vers('neige'), [ids[2]]: vers('plage', 'chien') }, tour = () => analyser({ racine: d, tache: TACHE, chercheur: { nombres: async (f) => { const id = path.basename(f).slice(0, 20); vus.push(id); return quoi[id]; } }, pause: 15, minDepart: 0, minMarche: 0 });
+  fs.writeFileSync(path.join(V, 'etat.json'), JSON.stringify({ etat: 'marche', tic: Date.now() })); await tour(); A.equal(vus.length, 0, 'les visages passent avant'); fs.writeFileSync(path.join(V, 'etat.json'), '{"etat":"fini"}');
+  let e = await tour(); A.equal(e.etat, 'fini'); A.deepEqual(vus, [ids[2], ids[1], ids[0]], 'ni corbeille, ni vidéo de Live Photo'); A.equal(fs.statSync(path.join(o, 'vecteurs.bin')).size, 3 * FICHE);
+  const mag = { prive: p, items: new Map(items.map((i) => [i.id, i])) }, s = new Objets(mag); A.deepEqual((await s.ids('chien')).sort(), [ids[0], ids[2]]); A.deepEqual(await s.ids('neige'), [ids[1]]); A.equal(await s.ids('inconnu'), null); { const l = await s.liste(), c = l.find((q) => q.m[0] === 'chien'); A.equal(c.n, 2); A.ok(c.c); }
+  // coupée en pleine écriture, puis liste de mots plus récente : tout est refait à partir des nombres gardés
+  fs.appendFileSync(path.join(o, 'vecteurs.bin'), 'abc'); fs.writeFileSync(path.join(o, 'mots.jsonl'), '{"id":"' + ids[0] + '","l":"vieux"}\n'); fs.writeFileSync(path.join(o, 'liste'), '0'); e = await tour(); A.equal(vus.length, 3); A.equal(e.faits, 3); A.equal(fs.statSync(path.join(o, 'vecteurs.bin')).size, 3 * FICHE); A.deepEqual((await s.ids('chien')).sort(), [ids[0], ids[2]]); items[0].x = 1; A.deepEqual(await s.ids('chien'), [ids[2]], 'à la corbeille');
+  const t = fs.readFileSync(path.join(__dirname, '..', 'installer.sh'), 'utf8'); A.ok(t.includes("'s|serveur/visages.js|serveur/objets.js|'"));
+});
+test('recherche : les mots de la liste sont reconnus, au pluriel, sans accent et à plusieurs', () => {
+  const code = fs.readFileSync(path.join(__dirname, '../docs/app.js'), 'utf8'), norm = /const norm = .*/.exec(code)[0], motsDe = /const motsDe = [^\n]*?\), contient/.exec(code)[0].replace(/, contient$/, ''), { OB, m } = new Function(norm + '\n' + motsDe + '\n' + fs.readFileSync(path.join(__dirname, '../docs/objets.js'), 'utf8') + ';return { OB, m: motsDe }')();
+  const liste = require('../serveur/objets').mots().tous.map((x) => ({ m: x, n: 1 })), t = (q) => OB.trouver(m(q), liste).map((x) => x.mot + ':' + x.w).sort();
+  A.deepEqual(t('Zoé à la plage'), ['plage:1']); A.deepEqual(t('CHIENS neige 2019'), ['chien:0', 'neige:1']); A.deepEqual(t('zoe coucher de soleil'), ['coucher de soleil:1,2']); A.deepEqual(t('marché de noel'), ['marché de noël:0,1']); A.deepEqual(t('feu d’artifice'), ['feu d\'artifice:0,1']); A.deepEqual(t('Zoé 2018'), []);
 });
