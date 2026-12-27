@@ -7,11 +7,16 @@ const QUI = {
   // un cadre trouvé dans l'image d'origine, montré dans l'image pivotée, et l'inverse (x, y, largeur, hauteur, de 0 à 1)
   montrer: ([x, y, w, h], ro) => (ro === 90 ? [1 - y - h, x, h, w] : ro === 180 ? [1 - x - w, 1 - y - h, w, h] : ro === 270 ? [y, 1 - x - w, h, w] : [x, y, w, h]),
   remettre: ([x, y, w, h], ro) => (ro === 90 ? [y, 1 - x - w, h, w] : ro === 180 ? [1 - x - w, 1 - y - h, w, h] : ro === 270 ? [1 - y - h, x, h, w] : [x, y, w, h]),
+  // le même cadre dans la photo telle qu'on la voit, recadrée puis pivotée, et l'inverse. « dans » : son milieu est resté sur la photo recadrée
+  coupe: (i) => (i.re ? i.re.slice(0, 4).map((v) => v / 1e4) : [0, 0, 1, 1]),
+  vu([x, y, w, h], i) { const [a, b, c, d] = QUI.coupe(i); return QUI.montrer([(x - a) / c, (y - b) / d, w / c, h / d], i.ro); },
+  devu(v, i) { const [x, y, w, h] = QUI.remettre(v, i.ro), [a, b, c, d] = QUI.coupe(i); return [a + x * c, b + y * d, w * c, h * d]; },
+  dans([x, y, w, h], i) { const [a, b, c, d] = QUI.coupe(i), X = x + w / 2, Y = y + h / 2; return X >= a && X <= a + c && Y >= b && Y <= b + d; },
   // sur une photo ouverte depuis la page d'une personne : un rond autour de son visage, qui suit la photo
   async entourer(i, page, siens) {
     const e = page && $('.vraie', page); if (!e) return; let l; try { l = (await api('GET', 'personnes?photo=' + i.id)).visages; } catch (x) { return; } if (!Array.isArray(l) || !page.isConnected) return;
     const d = document.createElement('div'); d.className = 'repere'; page.append(d);
-    const poser = () => { if (!e.naturalWidth || !page.isConnected) return; const W = page.clientWidth, H = page.clientHeight, s = Math.min(W / e.naturalWidth, H / e.naturalHeight), w = e.naturalWidth * s, h = e.naturalHeight * s; d.innerHTML = l.filter((f) => siens.has(f.v)).map((f) => { const [x, y, a, b] = QUI.montrer(f.b, i.ro), t = Math.max(a * w, b * h) * 1.3; return `<i class="cadre" style="left:${(W - w) / 2 + (x + a / 2) * w - t / 2}px;top:${(H - h) / 2 + (y + b / 2) * h - t / 2}px;width:${t}px;height:${t}px"></i>`; }).join(''); };
+    const poser = () => { if (!e.naturalWidth || !page.isConnected) return; const W = page.clientWidth, H = page.clientHeight, s = Math.min(W / e.naturalWidth, H / e.naturalHeight), w = e.naturalWidth * s, h = e.naturalHeight * s; d.innerHTML = l.filter((f) => siens.has(f.v) && QUI.dans(f.b, i)).map((f) => { const [x, y, a, b] = QUI.vu(f.b, i), t = Math.max(a * w, b * h) * 1.3; return `<i class="cadre" style="left:${(W - w) / 2 + (x + a / 2) * w - t / 2}px;top:${(H - h) / 2 + (y + b / 2) * h - t / 2}px;width:${t}px;height:${t}px"></i>`; }).join(''); };
     poser(); e.addEventListener('load', poser);
   },
   image: () => $$('.page', QUI.o.B).filter((p) => p.style.left === '0%').map((p) => $('.vraie', p))[0],
@@ -26,10 +31,10 @@ const QUI = {
     try { const r = await api('GET', 'personnes?photo=' + o.i.id); if (!Array.isArray(r.visages)) throw new Error('Il faut d\'abord que la Freebox installe la dernière version : Sauvegarde, « Mise à jour ».'); if (QUI.o !== o) return; o.r = r; QUI.dessiner(); } catch (x) { if (QUI.o === o) { dire(x.message); if (!o.r) o.fin(); } }
   },
   dessiner() {
-    const o = QUI.o; if (!o) return; const c = $('.couche', o.B), k = QUI.cadre(), l = o.r ? o.r.visages : [], b = $('.b', o.B);
+    const o = QUI.o; if (!o) return; const c = $('.couche', o.B), k = QUI.cadre(), l = o.r ? o.r.visages.filter((f) => QUI.dans(f.b, o.i)) : [], b = $('.b', o.B);
     if (k) { Object.assign(c.style, { left: k.x + 'px', top: k.y + 'px', width: k.w + 'px', height: k.h + 'px' }); }
     // un rond autour de chaque visage
-    const rond = (v) => { const [x, y, w, h] = QUI.montrer(v, o.i.ro), d = Math.max(w * k.w, h * k.h) * 1.2; return `left:${(x + w / 2) * k.w - d / 2}px;top:${(y + h / 2) * k.h - d / 2}px;width:${d}px;height:${d}px`; };
+    const rond = (v) => { const [x, y, w, h] = QUI.vu(v, o.i), d = Math.max(w * k.w, h * k.h) * 1.2; return `left:${(x + w / 2) * k.w - d / 2}px;top:${(y + h / 2) * k.h - d / 2}px;width:${d}px;height:${d}px`; };
     c.innerHTML = !k ? '' : o.p ? `<i class="cadre pose" style="left:${o.p.x - o.p.d / 2}px;top:${o.p.y - o.p.d / 2}px;width:${o.p.d}px;height:${o.p.d}px"></i>` : l.map((f, n) => `<button class="cadre${f.nom ? '' : ' sans'}" data-f="${n}" style="${rond(f.b)}" aria-label="${esc(f.nom || 'Visage sans prénom')}">${f.nom ? `<span>${esc(f.nom)}</span>` : ''}</button>`).join('');
     if (o.p && k) {
       const s = 92 / o.p.d; b.innerHTML = `<div class="bq"><p>Fais glisser le cercle sur le visage.</p><div class="reglage"><button class="rond" data-q="moins" aria-label="Cercle plus petit">−</button><div class="loupe" style="background-image:url('${k.src}');background-size:${k.w * s}px ${k.h * s}px;background-position:${46 - o.p.x * s}px ${46 - o.p.y * s}px"></div><button class="rond" data-q="plus" aria-label="Cercle plus grand">+</button></div><div class="deuxb"><button class="bouton clair" data-q="annuler">Annuler</button><button class="bouton" data-q="ok">Qui est-ce ?</button></div></div>`;
@@ -42,7 +47,7 @@ const QUI = {
   recaler() { const o = QUI.o, k = o && QUI.cadre(); if (!k) return; if (o.p && o.p.w !== k.w) { const s = k.w / o.p.w; Object.assign(o.p, { x: o.p.x * s, y: o.p.y * s, d: o.p.d * s }); return QUI.placer(o.p.x, o.p.y); } QUI.dessiner(); },
   // le cercle reste entier dans la photo
   placer(x, y) {
-    const o = QUI.o, k = QUI.cadre(); if (!k) return; const l = o.r ? o.r.visages : [], moy = l.length ? l.reduce((s, f) => { const [, , w, h] = QUI.montrer(f.b, o.i.ro); return s + Math.max(w * k.w, h * k.h); }, 0) / l.length : 0, d = Math.max(16, Math.min(k.w, k.h, o.p ? o.p.d : Math.max(34, moy || Math.min(k.w, k.h) * 0.22))); // un nouveau cercle prend la taille des autres visages
+    const o = QUI.o, k = QUI.cadre(); if (!k) return; const l = o.r ? o.r.visages : [], moy = l.length ? l.reduce((s, f) => { const [, , w, h] = QUI.vu(f.b, o.i); return s + Math.max(w * k.w, h * k.h); }, 0) / l.length : 0, d = Math.max(16, Math.min(k.w, k.h, o.p ? o.p.d : Math.max(34, moy || Math.min(k.w, k.h) * 0.22))); // un nouveau cercle prend la taille des autres visages
     o.p = { d, w: k.w, x: Math.max(d / 2, Math.min(k.w - d / 2, x)), y: Math.max(d / 2, Math.min(k.h - d / 2, y)) }; QUI.dessiner();
   },
   gestes(c) {
@@ -64,7 +69,7 @@ const QUI = {
   change: false, // un prénom a changé depuis une photo : la page d'une personne, dessous, est à relire
   async envoyer(q) { const r = await api('POST', 'personnes', q); QUI.change = true; PE.charger().catch(() => {}); if (!r.groupe && q.action !== 'retirer') throw new Error('Ce visage vient d\'être rangé autrement. Regarde de nouveau, puis réessaie.'); return r; },
   // l'endroit entouré, noté avant d'ouvrir la feuille : le clavier peut ensuite changer la taille de l'écran
-  vise() { const k = QUI.cadre(), { p, i } = QUI.o, d = p.d / 1.2; return QUI.remettre([(p.x - d / 2) / k.w, (p.y - d / 2) / k.h, d / k.w, d / k.h].map((v) => Math.max(0, Math.min(1, v))), i.ro); },
+  vise() { const k = QUI.cadre(), { p, i } = QUI.o, d = p.d / 1.2; return QUI.devu([(p.x - d / 2) / k.w, (p.y - d / 2) / k.h, d / k.w, d / k.h].map((v) => Math.max(0, Math.min(1, v))), i); },
   async ajouter(nom, o, b) {
     const r = await QUI.envoyer({ action: 'ajouter', photo: o.i.id, b, nom }); o.p = null; if (QUI.o === o) await QUI.relire(o);
     dire(r.groupe.nom + ' est maintenant sur cette photo.', r.neuf ? 'Annuler' : '', async () => { await QUI.envoyer({ action: 'retirer', id: r.groupe.id, etait: r.groupe.nom, visages: [r.visage] }); if (QUI.o === o) QUI.relire(o); }, 8000);

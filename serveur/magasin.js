@@ -150,10 +150,12 @@ class Magasin {
     let p = i.o; for (let k = 2; fs.existsSync(path.join(this.racine, p)); k++) p = path.join(dos, b + ' (' + k + ')' + e);
     fs.renameSync(this.chemin(i), path.join(this.racine, p)); i.p = p; delete i.x; delete i.o;
   }
+  // copies retouchées d'une photo, faites à partir de l'original : elles se refont à la demande. « sauf » : la retouche en cours
+  oublierRetouches(id, sauf) { const d = path.join(this.mini, id.slice(0, 2)); let l; try { l = fs.readdirSync(d); } catch (e) { return; } for (const n of l) if (/^[smo]-r[0-9]/.test(n.slice(21)) && n.startsWith(id + '-') && !(sauf && n.slice(24).startsWith(sauf))) fs.rmSync(path.join(d, n), { force: true }); }
   effacer(i) { // seulement depuis la corbeille ; on garde le nom et la date pour ne pas la renvoyer la nuit suivante
     if (!i.x || i.z) return;
-    fs.rmSync(this.chemin(i), { force: true }); ['s', 'm', ...[90, 180, 270].flatMap((r) => ['s-' + r, 'm-' + r, 'o-' + r])].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true }));
-    if (this.paquet) this.paquet.oublier(i.id); i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp', 'ro'].forEach((k) => delete i[k]);
+    fs.rmSync(this.chemin(i), { force: true }); ['s', 'm', ...[90, 180, 270].flatMap((r) => ['s-' + r, 'm-' + r, 'o-' + r])].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true })); this.oublierRetouches(i.id);
+    if (this.paquet) this.paquet.oublier(i.id); i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp', 'ro', 're'].forEach((k) => delete i[k]);
   }
   // noms harmonisés ; l'ancien reste dans « av » pour pouvoir y revenir, et pour reconnaître l'album. « libre » : nom voulu tel quel. « mo » : nom d'avant le mois pris dans les photos
   harmoniser(un) {

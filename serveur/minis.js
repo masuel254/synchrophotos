@@ -48,6 +48,26 @@ class Minis {
       } finally { [t, d].forEach((x) => fs.rmSync(x, { force: true })); }
     })().finally(() => this.enP.delete(f))); return this.enP.get(f);
   }
+  // Photo retouchée (« re » : cadre en dix-millièmes, lumière, contraste). Une copie est faite à la première demande ; même calcul que l'aperçu de l'appli (retouche.js).
+  // k : « s », « m », ou « o » pour l'original en entier. Rend le fichier, ou rien s'il n'a pas pu être fait
+  async retouchee(i, k) {
+    const re = i.re, f = this.mag.miniature(i.id, k + '-r' + re.join('_')), src = this.mag.chemin(i), M = this.mag.miniature(i.id, 'm'); if (plein(f)) return f; if (k !== 'o' && i.mp) await this.grande(i);
+    const base = k === 's' ? await this.retouchee(i, 'm') : null; if (k === 's' && !base) return null; if (!this.enR) this.enR = new Map(); if (!this.enR.has(f)) this.enR.set(f, (async () => {
+      const t = path.join(this.mag.tmp, 'retouche-' + path.basename(f)), d = t.replace(/\.jpg$/, '-d.jpg'), [x, y, w, h, l, c] = re, part = Math.max(w, h) / 1e4;
+      try {
+        let ok;
+        if (k === 's') ok = await lancer('vipsthumbnail', [base, '--vips-concurrency=1', '-s', '400x400', '--smartcrop', 'centre', '-o', t + '[Q=72,strip]']);
+        else {
+          const cote = k === 'o' ? 6000 : Math.min(6000, Math.ceil(1600 / part)), de = k === 'm' && part > 0.9 ? M : (await image.reduire(src, d, cote, cote + 'x' + cote + '>', '[Q=95]')) ? d : k === 'm' ? M : null; if (!de) return null; // photo recadrée : on repart de l'original, pour qu'elle reste nette
+          const v = `val='clip(((pow(val/255,${Math.pow(2, -l / 100).toFixed(5)})-0.5)*${(1 + c / 100 * 0.7).toFixed(5)}+0.5)*255,0,255)'`, n = (q) => (q / 1e4).toFixed(4), F = ['format=rgb24', `crop=max(2\\,iw*${n(w)}):max(2\\,ih*${n(h)}):iw*${n(x)}:ih*${n(y)}`]; if (l || c) F.push('lutrgb=' + ['r', 'g', 'b'].map((z) => v.replace('val=', z + '=')).join(':'));
+          ok = await lancer('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-threads', '1', '-i', de, '-map_metadata', '-1', '-vf', F.join(','), '-pix_fmt', 'yuvj444p', '-q:v', '2', t]); if (ok && k === 'o') await lancer('exiftool', ['-q', '-overwrite_original', '-TagsFromFile', src, '-exif:all', '--IFD1:all', '--Orientation', '--ColorSpace', '--ExifImageWidth', '--ExifImageHeight', t]); // l'image partagée garde sa date et son lieu, comme l'original
+        }
+        if (!ok || !plein(t) || i.z || i.re !== re) return null; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.renameSync(t, f); return f;
+      } finally { [t, d].forEach((q) => fs.rmSync(q, { force: true })); }
+    })().finally(() => this.enR.delete(f))); return this.enR.get(f);
+  }
+  // la photo telle que son propriétaire la voit : retouchée, puis pivotée
+  async vue(i, k, ro, re) { let f = re && i.re ? await this.retouchee(i, k) : k === 'o' ? null : this.mag.miniature(i.id, k); if (re && i.re && !f) return null; return ro ? this.pivotee(i, f, ro) : f || this.mag.chemin(i); }
   async faire(i) {
     const src = this.mag.chemin(i), S = this.mag.miniature(i.id, 's'), M = this.mag.miniature(i.id, 'm'), tmp = path.join(this.mag.tmp, 'mini-' + i.id + '.jpg');
     fs.mkdirSync(path.dirname(S), { recursive: true });
