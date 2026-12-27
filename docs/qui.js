@@ -29,12 +29,14 @@ const QUI = {
     } else {
       b.innerHTML = `<div class="bq"><p>${!o.r ? 'Un instant…' : l.length ? 'Touche un visage pour dire qui c\'est, ou un visage oublié sur la photo.' : (o.r.regardee ? 'La Freebox n\'a trouvé aucun visage ici.' : 'La Freebox n\'a pas encore cherché les visages de cette photo.') + ' Touche un visage sur la photo pour l\'ajouter.'}</p>${o.r ? `<div class="rang">${l.map((f, n) => `<button class="tetep" data-f="${n}"><span class="im">${PE.tete(f.v)}</span><strong${f.nom ? '' : ' class="sans"'}>${esc(f.nom || (f.cache ? 'Inconnu' : 'Qui est-ce ?'))}</strong></button>`).join('')}<button class="tetep" data-q="ajouter"><span class="im plus">${ic('plus')}</span><strong>Ajouter</strong></button></div>` : ''}<button class="bouton clair" data-q="fini">Terminé</button></div>`;
     }
-    b.onclick = (e) => { const t = e.target.closest('[data-q],[data-f]'); if (!t) return; e.stopPropagation(); if (t.dataset.f) return QUI.fiche(l[+t.dataset.f]); const q = t.dataset.q; if (q === 'fini') return o.fin(); if (!k) return; if (q === 'ajouter') return QUI.placer(k.w / 2, k.h / 2); if (q === 'annuler') { o.p = null; return QUI.dessiner(); } if (q === 'ok') return QUI.choisir({ titre: 'Qui est-ce ?', faire: QUI.ajouter }); o.p.d *= q === 'plus' ? 1.2 : 1 / 1.2; QUI.placer(o.p.x, o.p.y); };
+    b.onclick = (e) => { const t = e.target.closest('[data-q],[data-f]'); if (!t) return; e.stopPropagation(); if (t.dataset.f) return QUI.fiche(l[+t.dataset.f]); const q = t.dataset.q; if (q === 'fini') return o.fin(); if (!k) return; if (q === 'ajouter') return QUI.placer(k.w / 2, k.h / 2); if (q === 'annuler') { o.p = null; return QUI.dessiner(); } if (q === 'ok') { const v = QUI.vise(); return QUI.choisir({ titre: 'Qui est-ce ?', faire: (nom, x) => QUI.ajouter(nom, x, v) }); } o.p.d *= q === 'plus' ? 1.2 : 1 / 1.2; QUI.placer(o.p.x, o.p.y); };
   },
+  // le cercle suit la photo quand sa taille à l'écran change
+  recaler() { const o = QUI.o, k = o && QUI.cadre(); if (!k) return; if (o.p && o.p.w !== k.w) { const s = k.w / o.p.w; Object.assign(o.p, { x: o.p.x * s, y: o.p.y * s, d: o.p.d * s }); return QUI.placer(o.p.x, o.p.y); } QUI.dessiner(); },
   // le cercle reste entier dans la photo
   placer(x, y) {
     const o = QUI.o, k = QUI.cadre(); if (!k) return; const l = o.r ? o.r.visages : [], moy = l.length ? l.reduce((s, f) => { const [, , w, h] = QUI.montrer(f.b, o.i.ro); return s + Math.max(w * k.w, h * k.h); }, 0) / l.length : 0, d = Math.max(16, Math.min(k.w, k.h, o.p ? o.p.d : Math.max(34, moy || Math.min(k.w, k.h) * 0.22))); // un nouveau cercle prend la taille des autres visages
-    o.p = { d, x: Math.max(d / 2, Math.min(k.w - d / 2, x)), y: Math.max(d / 2, Math.min(k.h - d / 2, y)) }; QUI.dessiner();
+    o.p = { d, w: k.w, x: Math.max(d / 2, Math.min(k.w - d / 2, x)), y: Math.max(d / 2, Math.min(k.h - d / 2, y)) }; QUI.dessiner();
   },
   gestes(c) {
     let g = null; const ou = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
@@ -49,12 +51,13 @@ const QUI = {
     feuille(`<h1>${esc(t)}</h1><form><label class="champ">Prénom<input name="v" maxlength="60" autocomplete="off" autocapitalize="words"></label><button class="bouton">Enregistrer</button></form>${l.length ? `<div class="tuiles" style="padding:16px 0 4px">${l.map((g) => `<button data-n="${esc(g.nom)}"><span class="im">${PE.tete(g.tete)}</span><strong>${esc(g.nom)}</strong></button>`).join('')}</div>` : ''}${suite}`, (f) => {
       let pris = false; const va = async (nom) => { if (!nom || pris) return; pris = true; fermerF(); try { await faire(nom, o); } catch (x) { dire(x.message); if (QUI.o === o) QUI.relire(o); } }, i = $('input', f);
       // en tapant, seuls les prénoms qui conviennent restent
-      i.oninput = () => { const q = norm(i.value).trim(); $$('[data-n]', f).forEach((b) => { b.hidden = !!q && !norm(b.dataset.n).includes(q); }); }; $('form', f).onsubmit = (e) => { e.preventDefault(); va(i.value.replace(/\s+/g, ' ').trim()); }; $$('[data-n]', f).forEach((b) => { b.onclick = () => va(b.dataset.n); }); if (agir) agir(f);
+      i.oninput = () => { const q = norm(i.value).trim(); $$('[data-n]', f).forEach((b) => { b.hidden = !!q && !norm(b.dataset.n).includes(q); }); }; $('form', f).onsubmit = (e) => { e.preventDefault(); va(i.value.replace(/\s+/g, ' ').trim()); }; $$('[data-n]', f).forEach((b) => { b.onclick = () => va(b.dataset.n); }); if (agir) agir(f); R.apresF = () => setTimeout(() => QUI.o === o && $('#feuille').hidden && QUI.recaler(), 350);
     });
   },
   async envoyer(q) { const r = await api('POST', 'personnes', q); PE.charger().catch(() => {}); if (!r.groupe && q.action !== 'retirer') throw new Error('Ce visage vient d\'être rangé autrement. Regarde de nouveau, puis réessaie.'); return r; },
-  async ajouter(nom, o) {
-    const k = QUI.cadre(), p = o.p; if (!k || !p) return; const d = p.d / 1.2, b = QUI.remettre([(p.x - d / 2) / k.w, (p.y - d / 2) / k.h, d / k.w, d / k.h].map((v) => Math.max(0, Math.min(1, v))), o.i.ro);
+  // l'endroit entouré, noté avant d'ouvrir la feuille : le clavier peut ensuite changer la taille de l'écran
+  vise() { const k = QUI.cadre(), { p, i } = QUI.o, d = p.d / 1.2; return QUI.remettre([(p.x - d / 2) / k.w, (p.y - d / 2) / k.h, d / k.w, d / k.h].map((v) => Math.max(0, Math.min(1, v))), i.ro); },
+  async ajouter(nom, o, b) {
     const r = await QUI.envoyer({ action: 'ajouter', photo: o.i.id, b, nom }); o.p = null; if (QUI.o === o) await QUI.relire(o);
     dire(r.groupe.nom + ' est maintenant sur cette photo.', r.neuf ? 'Annuler' : '', async () => { await QUI.envoyer({ action: 'retirer', id: r.groupe.id, etait: r.groupe.nom, visages: [r.visage] }); if (QUI.o === o) QUI.relire(o); }, 8000);
   },
@@ -73,4 +76,5 @@ const QUI = {
     }; });
   },
 };
-addEventListener('resize', () => { if (QUI.o) { QUI.o.p = null; QUI.dessiner(); } });
+// La fenêtre change de taille : iPhone tourné, ou clavier qui s'ouvre. Le cercle garde sa place sur la photo, et rien ne bouge pendant que l'on écrit un prénom.
+addEventListener('resize', () => { if (QUI.o && $('#feuille').hidden) QUI.recaler(); });

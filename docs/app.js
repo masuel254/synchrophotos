@@ -275,7 +275,9 @@ async function envoyerA(fs) { // iOS exige un appui récent : sinon on propose u
 let tT; function dire(m, b, f, d = 5000) { const t = $('#toast'); t.innerHTML = `<span>${esc(m)}</span>${b ? `<button>${esc(b)}</button>` : ''}`; t.hidden = false; if (b) $('button', t).onclick = () => { t.hidden = true; Promise.resolve(f()).catch((e) => dire(e.message)); }; clearTimeout(tT); tT = setTimeout(() => { t.hidden = true; }, d); }
 let retourA = null; function feuille(h, prep) { const f = $('#feuille'); if (f.hidden) retourA = document.activeElement; f.innerHTML = `<section role="dialog" aria-modal="true"><div class="trait"></div>${h}</section>`; f.hidden = false; if (prep) prep(f); const x = $('input,button', f); if (x && matchMedia('(hover:hover)').matches) x.focus(); }
 function fermerF() { const f = $('#feuille'); f.hidden = true; f.textContent = ''; if (R.apresF) { const g = R.apresF; R.apresF = null; g(); } retourA?.focus?.({ preventScroll: true }); }
-$('#feuille').addEventListener('click', (e) => { if (e.target.id === 'feuille' || e.target.closest('[data-fermer]')) fermerF(); });
+// Pendant que l'on écrit, un appui à côté range seulement le clavier. L'iPhone décale aussi la page quand le clavier s'ouvre : on la remet en place ensuite, sinon les appuis tombent à côté.
+let ecritF = 0; $('#feuille').addEventListener('focusin', (e) => { if (e.target.matches('input,textarea')) ecritF = Date.now(); }); $('#feuille').addEventListener('focusout', () => { ecritF = Date.now(); setTimeout(() => { if (!document.activeElement?.matches('input,textarea,select')) scrollTo(0, 0); }, 60); });
+$('#feuille').addEventListener('click', (e) => { const a = document.activeElement; if (e.target.id === 'feuille' && (a?.closest?.('#feuille') && a.matches('input,textarea') || Date.now() - ecritF < 700)) { if (a?.closest?.('#feuille')) a.blur(); return; } if (e.target.id === 'feuille' || e.target.closest('[data-fermer]')) fermerF(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (!$('#feuille').hidden) fermerF(); else if (L || montage.ouvert()) history.back(); else if (S.ids.size || S.vers || S.mode) finSel(); } if (L && $('#feuille').hidden) { if (e.key === 'ArrowLeft') L.aller(-1); if (e.key === 'ArrowRight') L.aller(1); } });
 function confirmer(t, m, b, f) { feuille(`<h1>${esc(t)}</h1><p>${esc(m)}</p><div class="bloc"><button class="bouton" id="oui">${esc(b)}</button><button class="bouton clair" data-fermer>Annuler</button></div>`, (x) => { $('#oui', x).onclick = async () => { fermerF(); try { await f(); } catch (e) { dire(e.message); } }; }); }
 // le texte actuel reste, curseur à la fin : on corrige sans tout retaper
@@ -816,7 +818,7 @@ async function miniatures(f, k) { // l'iPhone sait lire ses HEIC et ses vidéos 
 }
 // Une version plus récente de l'appli est en ligne : elle se recharge toute seule, sauf au milieu de quelque chose. Une seule fois par version, pour ne jamais tourner en rond.
 const REFAIRE = false; // « Refaire mes albums Google » : retiré du menu le 26/12/2026, le propriétaire a fini. « true » le remet, la page est toujours là.
-const APPLI = '0.1.69'; let appliVue = 0;
+const APPLI = '0.1.70'; let appliVue = 0;
 async function rafraichirAppli() {
   if (Date.now() - appliVue < 60000) return; appliVue = Date.now(); let v; try { v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch (e) { return; } // sans réseau : plus tard
   if (!v || v === APPLI || sessionStorage.getItem('appli') === v || Q.actif || Z.actif || L || montage.ouvert() || !$('#feuille').hidden || S.ids.size || S.vers || S.mode) return;
