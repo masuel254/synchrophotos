@@ -3,14 +3,38 @@
 'use strict';
 const LV = {
   adresse: (i) => (i.vl ? media('l/' + i.id) : orig(i)), t: 0,
-  // appelé à chaque vidéo ouverte. Tant qu'elle n'a pas démarré, un seul appui suffit : nos commandes remplacent celles de l'iPhone, qui demandent un premier appui pour apparaître
+  // appelé à chaque vidéo ouverte : un seul appui la lance, et la barre du bas remplace celle de l'iPhone, trop petite pour avancer dans une longue vidéo
   suivre(i, page, relire) {
-    clearTimeout(LV.t); const v = page && $('video', page); if (!v) return; const m = document.createElement('div'); m.className = 'marche'; m.innerHTML = `<button aria-label="Lire la vidéo">${ic('lire')}</button><span><i></i>Chargement…</span>`; page.append(m); let parti = false, att = 0;
+    clearTimeout(LV.t); const v = page && $('video', page); if (!v) return; const B = $('#lecteur'), m = document.createElement('div'); m.className = 'marche'; m.innerHTML = `<button aria-label="Lire la vidéo">${ic('lire')}</button><span><i></i>Chargement…</span>`; page.append(m); let parti = false, att = 0, bas = null;
     const montre = (q) => { clearTimeout(att); m.className = 'marche' + (q ? ' ' + q : ''); }, patiente = () => { clearTimeout(att); att = setTimeout(() => montre('charge'), parti ? 400 : 0); }; // une attente très courte ne clignote pas
     const lire = () => { patiente(); const p = v.play(); if (p) p.catch((e) => { if (e.name === 'NotAllowedError' && v.isConnected) montre('pret'); }); }; // l'iPhone refuse parfois de démarrer seul : le bouton attend alors un appui
-    $('button', m).onclick = (e) => { e.stopPropagation(); lire(); }; v.onclick = () => { if (!parti) lire(); };
-    v.onplaying = () => { parti = true; v.controls = true; montre(''); }; v.ontimeupdate = () => { if (m.classList.contains('charge') && !v.paused && v.readyState > 2) montre(''); }; v.onwaiting = () => { if (!v.paused) patiente(); }; v.onpause = () => montre(v.ended || !parti ? 'pret' : ''); v.onended = () => { parti = false; v.controls = false; montre('pret'); };
+    $('button', m).onclick = (e) => { e.stopPropagation(); lire(); }; v.onpointerdown = (e) => { bas = [e.clientX, e.clientY]; }; v.onclick = (e) => { if (bas && Math.hypot(e.clientX - bas[0], e.clientY - bas[1]) > 10) return; if (!parti || v.paused) lire(); else B.classList.toggle('nu'); };
+    const barre = LV.barre(i, v, lire);
+    v.onplaying = () => { parti = true; montre(''); barre(); }; v.ontimeupdate = () => { if (m.classList.contains('charge') && !v.paused && v.readyState > 2) montre(''); barre(); }; v.onwaiting = () => { if (!v.paused) patiente(); }; v.onseeked = () => { if (v.paused) montre(parti ? '' : 'pret'); barre(); }; v.onpause = () => { montre(v.ended || !parti ? 'pret' : ''); barre(); }; v.onended = () => { parti = false; B.classList.remove('nu'); montre('pret'); barre(); }; v.onloadedmetadata = v.onprogress = () => barre();
     v.onerror = () => { if (v.isConnected && v.getAttribute('src')) { montre(''); LV.probleme(i, page, relire, false); } }; lire();
+  },
+  // la barre : glisser n'importe où dessus, avec l'image de l'endroit choisi au-dessus du doigt. Le saut se fait au lâcher, donc une seule attente
+  barre(i, v, lire) {
+    const h = $('#lecteur .frise'); if (!h) return () => {}; h.innerHTML = `<div class="glisse" role="slider" tabindex="0" aria-label="Avancer dans la vidéo" aria-valuemin="0"><div class="vue" hidden><i></i><b></b></div><div class="rail"><u></u><s></s></div><em></em></div><div class="cmd"><small>00:00</small><button class="rond" data-c="-10" aria-label="Reculer de 10 secondes">−10</button><button class="rond" data-c="jeu" aria-label="Pause">${ic('pause')}</button><button class="rond" data-c="10" aria-label="Avancer de 10 secondes">+10</button><button class="rond" data-c="plein" aria-label="Plein écran">${ic('plein')}</button><small></small></div>`;
+    const g = $('.glisse', h), vue = $('.vue', h), im = $('i', vue), [t1, t2] = $$('small', h), jeu = $('[data-c=jeu]', h), D = () => (isFinite(v.duration) && v.duration) || i.d || 0; let tire = null, plan = null, etat = '', essais = 0;
+    const dess = (t) => {
+      const d = D(), q = d ? Math.min(1, t / d) : 0; g.style.setProperty('--q', q); t1.textContent = duree(t); t2.textContent = duree(d); g.setAttribute('aria-valuemax', Math.round(d)); g.setAttribute('aria-valuenow', Math.round(t)); g.setAttribute('aria-valuetext', duree(t)); let f = 0; for (let k = 0; k < v.buffered.length; k++) if (v.buffered.start(k) <= t + 1) f = Math.max(f, v.buffered.end(k)); g.style.setProperty('--c', d ? Math.min(1, f / d) : 0);
+      const e = v.paused ? 'lire' : 'pause'; if (e !== etat) { etat = e; jeu.innerHTML = ic(e); jeu.setAttribute('aria-label', e === 'lire' ? 'Lire' : 'Pause'); }
+    };
+    const apercu = () => { const w = g.clientWidth, x = tire.q * w; $('b', vue).textContent = duree(tire.q * D()); if (plan) { const k = Math.min(plan.n - 1, Math.floor(tire.q * D() / plan.pas)); im.style.backgroundPosition = `${-(k % plan.col) * plan.w}px ${-Math.floor(k / plan.col) * plan.h}px`; } const l = plan ? plan.w : 76; vue.style.left = Math.max(0, Math.min(w - l, x - l / 2)) + 'px'; };
+    // sans petites vues, l'image de la vidéo elle-même suit le doigt, un saut après l'autre
+    const suit = () => { if (tire && !plan && !v.seeking) v.currentTime = tire.q * D(); };
+    g.onpointerdown = (e) => { if (!D()) return; e.preventDefault(); e.stopPropagation(); g.setPointerCapture(e.pointerId); const b = g.getBoundingClientRect(); tire = { q: Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)), x: e.clientX, y: e.clientY, w: b.width, joue: !v.paused && !v.ended }; v.pause(); vue.hidden = false; g.classList.add('tire'); dess(tire.q * D()); apercu(); suit(); };
+    g.onpointermove = (e) => { if (!tire) return; const pas = tire.y - e.clientY > 70 ? 0.2 : 1; tire.q = Math.max(0, Math.min(1, tire.q + (e.clientX - tire.x) / tire.w * pas)); tire.x = e.clientX; dess(tire.q * D()); apercu(); suit(); }; // doigt remonté : cinq fois plus précis
+    g.onpointerup = g.onpointercancel = () => { if (!tire) return; const q = tire; tire = null; vue.hidden = true; g.classList.remove('tire'); aller(q.q * D(), q.joue); };
+    const aller = (t, joue) => { v.currentTime = Math.max(0, Math.min(D() - 0.2, t)); dess(v.currentTime); if (joue) lire(); };
+    g.onkeydown = (e) => { const p = { ArrowLeft: -5, ArrowRight: 5 }[e.key]; if (p) { e.preventDefault(); e.stopPropagation(); aller(v.currentTime + p, !v.paused); } };
+    h.onclick = (e) => { e.stopPropagation(); const c = e.target.closest('[data-c]')?.dataset.c; if (!c) return; if (c === 'jeu') return v.paused ? lire() : v.pause(); if (c === 'plein') { try { if (v.webkitEnterFullscreen) v.webkitEnterFullscreen(); else v.requestFullscreen(); } catch (x) { /* vidéo pas encore chargée */ } return; } aller(v.currentTime + +c, !v.paused); };
+    const vues = async () => {
+      if (!v.isConnected || plan || essais++ > 20) return; let r; try { r = await api('GET', 'apercu?id=' + i.id); } catch (e) { return; } if (r.etat === 'attend') { setTimeout(vues, 3000); return; } if (r.etat !== 'pret') return;
+      const a = new Image(); a.onload = () => { const w = a.naturalWidth / r.col, H = a.naturalHeight / r.lignes, z = Math.min(1, 150 / H); if (!w || !H || !v.isConnected) return; plan = { ...r, w: w * z, h: H * z }; im.style.cssText = `display:block;width:${plan.w}px;height:${plan.h}px;background:url("${a.src}") 0 0/${a.naturalWidth * z}px ${a.naturalHeight * z}px`; }; a.src = media('b/' + i.id);
+    };
+    if ((i.d || 0) >= 15) setTimeout(vues, 800); dess(0); return () => { if (!tire && !(v.seeking && v.paused)) dess(v.currentTime); };
   },
   duree: (s) => (s < 90 ? 'moins de 2 minutes' : s < 5400 ? 'environ ' + Math.round(s / 60) + ' minutes' : 'environ ' + Math.round(s / 3600) + ' heures'),
   async probleme(i, page, relire, forcer) {
