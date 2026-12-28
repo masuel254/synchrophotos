@@ -46,7 +46,7 @@ class Comparer {
     if (!o.t) return { c: 'a' };
     for (const id of this.mag.noms.get(Magasin.cle(path.basename(o.p).normalize('NFC'))) || []) {
       const i = this.mag.items.get(id); if (!i || i.z || i.x || i.vd || i.dn || i.t !== o.t || i.k !== meta.type(o.p)) continue;
-      if (i.k === 'v') { if (o.u && i.d && Math.abs(o.u - i.d) < 0.5) return { c: 's', i, moins: i.s < o.s * 0.95 }; continue; }
+      if (i.k === 'v') { if (o.u && i.d && Math.abs(o.u - i.d) < 0.5) return { c: 's', i, moins: (i.so || i.s) < o.s * 0.95 }; continue; }
       const a = o.w, b = await this.dim(i); if (!a || !b) continue;
       const A = Math.max(...a) / Math.min(...a), B = Math.max(...b) / Math.min(...b); if (Math.abs(A - B) > 0.02) continue; // recadrée : ce n'est plus la même
       return { c: 's', i, moins: Math.max(...b) < Math.max(...a) * 0.98 || i.s < o.s * 0.95 };

@@ -9,7 +9,7 @@ const NOMS = { mjpeg: 'Motion JPEG', mpeg4: 'DivX ou MPEG-4 ancien', msmpeg4v3: 
 const examiner = (f, info = {}) => new Promise((ok) => execFile('nice', ['-n', '19', 'ffprobe', '-v', 'error', '-show_entries', 'format=format_name,duration:stream=codec_type,codec_name,codec_tag_string,pix_fmt,width,height:stream_disposition=attached_pic', '-of', 'json', f], { timeout: 60000, maxBuffer: 1 << 20 }, (err, out, dit) => {
   info.err = err && err.killed ? 'pas de réponse en une minute' : String(dit || (err && err.message) || '').trim();
   let j; try { j = JSON.parse(out); } catch (e) { return ok(null); } if (err || !j.format) return ok(null);
-  const l = j.streams || [], v = l.find((x) => x.codec_type === 'video' && !(x.disposition && x.disposition.attached_pic)), a = l.find((x) => x.codec_type === 'audio'); if (!v) return ok({ e: 'ko' });
+  const l = j.streams || [], v = l.find((x) => x.codec_type === 'video' && !(x.disposition && x.disposition.attached_pic)), a = l.find((x) => x.codec_type === 'audio'); if (v) Object.assign(info, { d: +j.format.duration || 0, w: v.width, h: v.height, c: v.codec_name, son: !!a }); if (!v) return ok({ e: 'ko' });
   const image = (v.codec_name === 'h264' && /^yuvj?420p$/.test(v.pix_fmt || '')) || (v.codec_name === 'hevc' && /^yuvj?420p(10le)?$/.test(v.pix_fmt || '')), son = !a || SONS.includes(a.codec_name), boite = /mp4/.test(j.format.format_name || '') && !(v.codec_name === 'hevc' && v.codec_tag_string !== 'hvc1');
   ok(image && son && boite ? { e: 'ok' } : { e: 'a', c: v.codec_name, v: image ? 0 : 1, s: son ? 0 : 1, d: +j.format.duration || 0, w: v.width, h: v.height, a: a ? a.codec_name : undefined });
 }));
@@ -31,7 +31,9 @@ class Lisibles {
     try { for (const [id, e] of Object.entries(this.e)) if (e.e === 'ko' || e.e === 'a') { this.oublier(id); delete this.e[id]; } this.ecrire(); fs.mkdirSync(this.dos, { recursive: true }); fs.writeFileSync(v, VERSION); } catch (x) { console.error('Vidéos lisibles :', x.message); }
   }
   ecrire() { const n = this.f + '.neuf'; fs.writeFileSync(n, JSON.stringify(this.e)); fs.renameSync(n, this.f); }
-  copie(id) { return path.join(this.dos, id.slice(0, 2), id + '.mp4'); }
+  // une fois l'original remplacé, la copie est devenue le fichier de la vidéo
+  copie(id) { const i = this.mag.items.get(id); return i && i.so && i.p ? this.mag.chemin(i) : this.place0(id); }
+  place0(id) { return path.join(this.dos, id.slice(0, 2), id + '.mp4'); }
   montrable(i) { return !!i && i.k === 'v' && !i.z && !i.x && !i.vd; }
   async voir(i) { const o = {}, e = await examiner(this.mag.chemin(i), o); return e && e.e !== 'ko' ? e : { e: 'ko', m: { q: fs.existsSync(this.mag.chemin(i)) ? 'format' : 'absent', dit: resumer(o.err) } }; }
   // demandée depuis l'appli : elle passe devant. « forcer » : l'iPhone refuse un fichier qui paraît bon
@@ -98,11 +100,33 @@ class Lisibles {
       let neuf = 0; for (const i of [...this.mag.items.values()]) { // d'abord, le format de chaque vidéo : quelques dixièmes de seconde chacune
         if (this.fin || this.presse.length || this.occupe()) break; if (!this.montrable(i) || this.e[i.id]) continue; const e = await this.voir(i); if (e.e === 'ko' && !fs.existsSync(path.join(this.mag.prive, 'disque'))) break; this.e[i.id] = e; if (++neuf % 100 === 0) this.ecrire(); await dors(50);
       } if (neuf) this.ecrire();
-      for (const id of Object.keys(this.e)) { const i = this.mag.items.get(id); if (i && !i.z) continue; if (this.e[id].e === 'fait') fs.rmSync(this.copie(id), { force: true }); else if (this.e[id].e === 'a') this.oublier(id); delete this.e[id]; } // vidéo effacée par son propriétaire : la copie part aussi
+      for (const id of Object.keys(this.e)) { const i = this.mag.items.get(id); if (i && !i.z) continue; if (this.e[id].e === 'fait') fs.rmSync(this.place0(id), { force: true }); else if (this.e[id].e === 'a') this.oublier(id); delete this.e[id]; } // vidéo effacée par son propriétaire : la copie part aussi
       while (!this.fin) {
         const presse = this.presse.length > 0, id = presse ? this.presse.shift() : this.occupe() ? null : this.suivante(); if (!id) break; const i = this.mag.items.get(id), e = this.e[id]; if (!this.montrable(i) || !e || e.e !== 'a') continue; await this.convertir(i, e, presse); }
     } catch (e) { console.error('Vidéos lisibles :', e.message); } finally { this.actif = false; } if (this.presse.length && !this.fin) setTimeout(() => this.tic(), 5000).unref();
   }
+  // avant de ne garder que la copie : ce que vaut l'une et l'autre, et ce qui manque à la copie
+  async bilan(i) {
+    const e = this.e[i.id], f = this.place0(i.id); if (!e || e.e !== 'fait' || i.so || i.x) return null; let sc = 0; try { sc = fs.statSync(f).size; } catch (x) { return null; } const a = {}, b = {}, r = await examiner(f, b); await examiner(this.mag.chemin(i), a);
+    const d = a.d || i.d || 0; return { s: i.s, sc, a, b, bonne: !!r && r.e === 'ok' && sc > 1000, courte: !!e.courte || (d > 2 && b.d < d * 0.98), muette: !!e.muet || (!!a.son && !b.son) };
+  }
+  // la copie prend la place de l'original, sous la même fiche : date, albums, personnes et légende ne bougent pas. L'original va à la corbeille pour 60 jours
+  async remplacer(i, accord) {
+    const b = await this.bilan(i); if (!b || !b.bonne) throw new Error('La copie n\'est pas prête.'); if ((b.courte || b.muette) && !accord) throw new Error('La copie n\'est pas complète.'); if (i.so || i.x || i.z) return;
+    const R = this.mag.racine, og = path.join('Corbeille', i.id + '-original-' + path.basename(i.p)), dos = path.dirname(i.p), base = path.basename(i.p, path.extname(i.p)), src = this.place0(i.id); let p, k = 1; do { p = path.join(dos, base + (k > 1 ? ' (' + k + ')' : '') + '.mp4'); k++; } while (fs.existsSync(path.join(R, p)));
+    fs.renameSync(src, path.join(R, p)); try { fs.renameSync(this.mag.chemin(i), path.join(R, og)); } catch (x) { fs.renameSync(path.join(R, p), src); throw x; }
+    i.og = { p: og, o: i.p, s: i.s, x: Date.now() }; i.so = i.s; i.s = b.sc; i.p = p; i.vl = 1; delete i.h; this.mag.ecrire([i]); this.change(i);
+  }
+  // l'original reprend sa place, la copie reste prête pour l'iPhone
+  rendre(i) {
+    const R = this.mag.racine, g = i.og; if (!g || i.x || i.z) throw new Error('L\'original n\'est plus là.'); const f = path.join(R, g.p); if (!fs.existsSync(f)) throw new Error('L\'original n\'est plus là.');
+    let p = g.o; const e = path.extname(p), b = p.slice(0, p.length - e.length); for (let k = 2; fs.existsSync(path.join(R, p)); k++) p = b + ' (' + k + ')' + e; const t = this.place0(i.id); fs.mkdirSync(path.dirname(t), { recursive: true }); fs.mkdirSync(path.dirname(path.join(R, p)), { recursive: true });
+    fs.renameSync(this.mag.chemin(i), t); try { fs.renameSync(f, path.join(R, p)); } catch (x) { fs.renameSync(t, this.mag.chemin(i)); throw x; } i.p = p; i.s = g.s; delete i.og; delete i.so; delete i.h; if (!this.e[i.id] || this.e[i.id].e !== 'fait') { this.e[i.id] = { e: 'fait' }; this.ecrire(); } this.mag.ecrire([i]); this.change(i);
+  }
+  // l'original part pour de bon ; la copie reste
+  oter(i) { if (!i.og || i.z) return; fs.rmSync(path.join(this.mag.racine, i.og.p), { force: true }); delete i.og; this.mag.ecrire([i]); }
+  purger() { for (const i of [...this.mag.items.values()]) if (i.og && !i.z && Date.now() - i.og.x > 60 * 864e5) { try { this.oter(i); } catch (e) { console.error(e.message); } } }
+  change() { /* remplacé par le serveur : le contrôle relira le nouveau fichier */ }
   resume() { let total = 0, vues = 0, anciennes = 0, pretes = 0, ko = 0, courtes = 0, muettes = 0; for (const i of this.mag.items.values()) { if (!this.montrable(i)) continue; total++; const e = this.e[i.id]; if (!e) continue; vues++; if (e.e === 'ok') continue; if (e.e === 'ko') { ko++; continue; } anciennes++; if (e.e === 'fait') { pretes++; if (e.courte) courtes++; if (e.muet) muettes++; } } return { total, vues, anciennes, pretes, ko, courtes, muettes }; }
 }
 module.exports = { Lisibles, examiner };

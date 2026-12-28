@@ -38,7 +38,7 @@ setInterval(() => { if (!pers.occupe()) pers.tic(); }, 60e3).unref(); // les vis
 // photos presque identiques : après les vignettes, sans attendre les visages (quelques minutes de travail, une fois)
 const semb = new (require('./semblables').Semblables)(mag, { paquet, occupe: () => !!retenue() || !!lis.cours || Date.now() - lecture.t < 3000 || minis.presse.size > 0 || minis.file.length > 0 }); const anciennes = new (require('./anciennes').Anciennes)(mag, { images: (l) => semb.images(l), occupe: () => !!lis.cours || Date.now() - lecture.t < 3000 || minis.presse.size > 0 }); setInterval(() => semb.tic(), +process.env.SP_SEMBLABLES || 60e3).unref();
 // vidéos d'un ancien format : une copie que l'iPhone sait lire, préparée au calme, ou tout de suite si on l'ouvre
-const lis = new (require('./lisibles').Lisibles)(mag, { place: (n) => place(n), occupe: () => !!retenue() || minis.presse.size > 0 || minis.file.length > 0 }); setInterval(() => lis.tic(), +process.env.SP_LISIBLES || 60e3).unref();
+const lis = new (require('./lisibles').Lisibles)(mag, { place: (n) => place(n), occupe: () => !!retenue() || minis.presse.size > 0 || minis.file.length > 0 }); setInterval(() => lis.tic(), +process.env.SP_LISIBLES || 60e3).unref(); lis.change = (i) => ctl.relire(i.id);
 imp.ancien = (nom) => { const a = mag.albumNomme(nom); return a && [...rep.albums.values()].includes(a.id) ? a : null; };
 
 // ---------- Réglages et mot de passe ----------
@@ -96,7 +96,7 @@ const occupes = new Set(); let dernierMorceau = 0; // envoi depuis l'appli : une
 function menage() { // envois abandonnés depuis 7 jours, restes d'une coupure
   try { fs.readdirSync(ENV).forEach((n) => { const f = path.join(ENV, n); if (Date.now() - fs.statSync(f).mtimeMs > 7 * 864e5) fs.rmSync(f, { force: true }); }); fs.readdirSync(mag.tmp).forEach((n) => { const f = path.join(mag.tmp, n); if (Date.now() - fs.statSync(f).mtimeMs > 864e5) fs.rmSync(f, { force: true }); }); } catch (e) { console.error('Ménage :', e.message); }
   for (const i of [...mag.items.values()]) if (i.x && !i.z && Date.now() - i.x > 60 * 864e5) { try { mag.effacer(i); mag.ecrire([i]); } catch (e) { console.error(e.message); } } // corbeille : 60 jours
-  mag.harmoniser(); mag.sauvegarder();
+  lis.purger(); mag.harmoniser(); mag.sauvegarder();
 }
 const ficheE = (id) => { if (!/^[0-9a-f]{32}$/.test(id)) throw new Refus(404, 'envoi inconnu'); try { return JSON.parse(fs.readFileSync(path.join(ENV, id + '.json'), 'utf8')); } catch (e) { throw new Refus(404, 'envoi inconnu'); } };
 const recu = (id) => { try { return fs.statSync(path.join(ENV, id + '.bin')).size; } catch (e) { return 0; } };
@@ -108,7 +108,7 @@ async function ecrireFlux(req, f, pos, max, mes) {
   try { try { for await (const b of req) { if (n + b.length > max) throw new Refus(413, 'fichier plus gros que prévu'); l.push(b); n += b.length; if (n - q >= 1 << 20) await vider(); } } finally { await vider(); } } finally { const t = Date.now(); await fh.sync().catch(() => {}); await fh.close(); disque += Date.now() - t; }
   if (mes) { mes.h = h.digest('hex'); mes.disque = disque; } return n;
 }
-const vue = (i) => (i.z || i.vd ? { id: i.id, z: 1, r: i.r } : { id: i.id, n: i.n, k: i.k, s: i.s, t: i.t, d: i.d, la: i.la, lo: i.lo, v: i.v, c: i.c, f: i.f, x: i.x, m: i.m, ro: i.ro, re: i.re, vl: i.vl, va: i.va, dn: i.dn, ds: i.ds, lv: i.lv, ap: i.ap, vs: mag.versions.autres(i).map((x) => x.s), r: i.r });
+const vue = (i) => (i.z || i.vd ? { id: i.id, z: 1, r: i.r } : { id: i.id, n: i.n, k: i.k, s: i.s, t: i.t, d: i.d, la: i.la, lo: i.lo, v: i.v, c: i.c, f: i.f, x: i.x, m: i.m, ro: i.ro, re: i.re, vl: i.vl, so: i.so, og: i.og && { x: i.og.x, s: i.og.s }, va: i.va, dn: i.dn, ds: i.ds, lv: i.lv, ap: i.ap, vs: mag.versions.autres(i).map((x) => x.s), r: i.r });
 const vueA = (a) => (a.z ? { id: a.id, z: 1, r: a.r } : { id: a.id, nom: a.nom, ids: a.ids, c: a.couv, av: a.av, lb: a.libre, pf: a.pf, r: a.r });
 // date envoyée par le raccourci : ISO 8601, ou telle que l'iPhone l'écrit en français (« 22 déc. 2026 à 18:04 », « 22/12/2026 18:04:30 »)
 const MOIS = ['janv', 'fév', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'];
@@ -242,7 +242,12 @@ async function api(req, res, u, p) {
   if (p === 'objets' && M === 'POST') { consigner(OBJ, (await lireJson(req)).arret); return oui({ nuit: objetsBilan() }); }
   if (p === 'partages' && M === 'GET') return oui({ partage: part.de(String(u.searchParams.get('album'))) });
   if (p === 'partages' && M === 'POST') { const o = await lireJson(req), a = mag.albums.get(String(o.album)); if (!a || a.z) throw new Refus(404, 'album inconnu'); if (o.arret) part.arreter(a); else if (!part.ouvrir(a, o.jours)) throw new Refus(400, 'durée incorrecte'); return oui({ partage: part.de(a.id), album: vueA(a) }); }
-  if (p === 'lisible' && M === 'POST') { const o = await lireJson(req), r = await lis.demander(String(o.id), !!o.forcer); if (!r) throw new Refus(404, 'Cette vidéo n\'existe plus.'); return oui(r); }
+  if (p === 'lisible' && M === 'POST') { const o = await lireJson(req);
+    if (o.faire) { // ne garder que la copie, revenir en arrière, ou effacer l'original de la corbeille
+      const i = mag.items.get(String(o.id)); if (!i || i.z || i.k !== 'v') throw new Refus(404, 'Cette vidéo n\'existe plus.'); if (o.faire === 'bilan') { const b = await lis.bilan(i); if (!b) throw new Refus(409, 'La copie n\'est pas prête.'); return oui(b); }
+      if (!['remplacer', 'rendre', 'oter'].includes(o.faire)) throw new Refus(400, 'action inconnue'); try { await lis[o.faire](i, o.accord === true); } catch (e) { throw new Refus(409, e.code ? 'Le disque a refusé. Rien n\'est perdu, réessaie plus tard.' : e.message); } return oui();
+    }
+    const r = await lis.demander(String(o.id), !!o.forcer); if (!r) throw new Refus(404, 'Cette vidéo n\'existe plus.'); return oui(r); }
   if (p === 'anciennes' && M === 'GET') return oui(await anciennes.resume());
   if (p === 'semblables' && M === 'GET') return oui(semb.resume());
   if (p === 'semblables' && M === 'POST') { const o = await lireJson(req), ids = (Array.isArray(o.garder) ? o.garder : []).map(String).filter((x) => mag.items.has(x)).slice(0, 50); if (ids.length > 1) await semb.garder(ids); return oui(); } // « tout garder » : ce groupe n'est plus proposé
@@ -292,7 +297,7 @@ const serveur = http.createServer(async (req, res) => {
     let m; if ((m = /^partage\/([A-Za-z0-9_-]{43})\/(liste|m\/([0-9a-f]{20})\/(s|m)|v\/([0-9a-f]{20}))$/.exec(p))) return await invite(req, res, m);
     if ((m = /^l\/([0-9a-f]{20})$/.exec(p))) { // la copie lisible d'une ancienne vidéo
       if (!peutVoir(req, u)) throw new Refus(401, 'connexion nécessaire'); const i = mag.items.get(m[1]); if (!i || i.z || !i.vl) throw new Refus(404, 'inconnue'); const f = lis.copie(i.id), st = await fsp.stat(f).catch(() => null);
-      if (!st) { delete i.vl; delete lis.e[i.id]; mag.ecrire([i], true); throw new Refus(404, 'pas encore prête'); } return fichier(req, res, f, st, { 'Cache-Control': 'private, max-age=86400' });
+      if (!st && i.so) throw new Refus(404, 'introuvable'); if (!st) { delete i.vl; delete lis.e[i.id]; mag.ecrire([i], true); throw new Refus(404, 'pas encore prête'); } return fichier(req, res, f, st, { 'Cache-Control': 'private, max-age=86400' });
     }
     if ((m = /^m\/([0-9a-f]{20}-[0-9]{1,3})\/v$/.exec(p))) { // un visage
       if (!peutVoir(req, u)) throw new Refus(401, 'connexion nécessaire'); const i = mag.items.get(m[1].slice(0, 20)); if (!i || i.z) throw new Refus(404, 'inconnue');
@@ -307,7 +312,7 @@ const serveur = http.createServer(async (req, res) => {
       let f = m[2] ? mag.miniature(i.id, m[2]) : mag.chemin(i), st; try { st = await fsp.stat(f); } catch (e) { if (m[2] && i.m === 1 && e.code === 'ENOENT') { i.m = 0; delete i.mp; } if (m[2]) minis.demander(i.id, true); throw new Refus(404, 'pas encore prête'); }
       if (ro || re) { f = await minis.vue(i, m[2] || 'o', ro, re); if (!f) throw new Refus(404, 'pas encore prête'); st = await fsp.stat(f); if (res.destroyed) return; }
       // une adresse d'avant la dernière retouche n'est pas gardée par l'iPhone
-      const h = { 'Cache-Control': 'private, max-age=31536000, immutable' }; if (u.searchParams.has('re') && (!re || u.searchParams.get('re') !== i.re.join('_'))) h['Cache-Control'] = 'no-store'; if (!m[2]) { h['Content-Security-Policy'] = "sandbox; default-src 'none'"; if (u.searchParams.has('dl')) h['Content-Disposition'] = "attachment; filename*=UTF-8''" + encodeURIComponent(ro || re ? i.n.replace(/\.[^.]*$/, '') + '.jpg' : i.n); }
+      const h = { 'Cache-Control': 'private, max-age=31536000, immutable' }; if (u.searchParams.has('re') && (!re || u.searchParams.get('re') !== i.re.join('_'))) h['Cache-Control'] = 'no-store'; if (!m[2]) { h['Content-Security-Policy'] = "sandbox; default-src 'none'"; if (u.searchParams.has('dl')) h['Content-Disposition'] = "attachment; filename*=UTF-8''" + encodeURIComponent(ro || re ? i.n.replace(/\.[^.]*$/, '') + '.jpg' : i.so ? i.n.replace(/\.[^.]*$/, '') + '.mp4' : i.n); }
       return fichier(req, res, f, st, h);
     }
     if (!/^[A-Za-z0-9._-]*$/.test(p)) throw new Refus(404, 'inconnu');

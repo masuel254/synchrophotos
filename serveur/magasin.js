@@ -92,7 +92,7 @@ class Magasin {
   }
   // déjà sauvegardée ? même nom et même taille
   connue(nom, { taille } = {}) {
-    return (this.noms.get(Magasin.cle(nom)) || []).map((id) => this.items.get(id)).find((i) => i && taille && i.s === taille) || null;
+    return (this.noms.get(Magasin.cle(nom)) || []).map((id) => this.items.get(id)).find((i) => i && taille && (i.s === taille || i.so === taille)) || null;
   }
   // Rend « item » (la photo affichée), « propre » (la fiche de ce fichier précis, parfois une version cachée) et « nouveau ».
   // Range un fichier déjà copié dans .synchro/tmp. « q » : provenance ; « sup » : ce que l'on sait déjà (export Google).
@@ -154,8 +154,8 @@ class Magasin {
   oublierRetouches(id, sauf) { const d = path.join(this.mini, id.slice(0, 2)); let l; try { l = fs.readdirSync(d); } catch (e) { return; } for (const n of l) if (/^[smo]-r[0-9]/.test(n.slice(21)) && n.startsWith(id + '-') && !(sauf && n.slice(24).startsWith(sauf))) fs.rmSync(path.join(d, n), { force: true }); }
   effacer(i) { // seulement depuis la corbeille ; on garde le nom et la date pour ne pas la renvoyer la nuit suivante
     if (!i.x || i.z) return;
-    fs.rmSync(this.chemin(i), { force: true }); ['s', 'm', ...[90, 180, 270].flatMap((r) => ['s-' + r, 'm-' + r, 'o-' + r])].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true })); this.oublierRetouches(i.id);
-    if (this.paquet) this.paquet.oublier(i.id); i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp', 'ro', 're', 'vl', 'va'].forEach((k) => delete i[k]);
+    fs.rmSync(this.chemin(i), { force: true }); if (i.og) fs.rmSync(path.join(this.racine, i.og.p), { force: true }); ['s', 'm', ...[90, 180, 270].flatMap((r) => ['s-' + r, 'm-' + r, 'o-' + r])].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true })); this.oublierRetouches(i.id);
+    if (this.paquet) this.paquet.oublier(i.id); i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp', 'ro', 're', 'vl', 'va', 'og', 'h'].forEach((k) => delete i[k]);
   }
   // noms harmonisés ; l'ancien reste dans « av » pour pouvoir y revenir, et pour reconnaître l'album. « libre » : nom voulu tel quel. « mo » : nom d'avant le mois pris dans les photos
   harmoniser(un) {
