@@ -172,7 +172,11 @@ class Magasin {
     if (!un && faits.length) this.ecrire(faits); return faits.length;
   }
   renommer(a, nom, libre) { const n = (libre ? String(nom) : forme(nom)).trim().slice(0, 100); if (!n) return; if (n !== a.nom && !a.av) a.av = a.nom; a.nom = n; a.auto = 0; delete a.mo; if (libre) a.libre = 1; else delete a.libre; }
-  albumNomme(nom) { const k = cleAlbum(nom); if (k.length < 3) return null; const l = [...this.albums.values()].filter((a) => !a.z); return l.find((a) => cleAlbum(a.nom) === k) || l.find((a) => a.av && cleAlbum(a.av) === k) || null; }
+  albumNomme(nom) { const k = cleAlbum(nom); if (k.length < 3) return null; const l = [...this.albums.values()].filter((a) => !a.z); return l.find((a) => cleAlbum(a.nom) === k) || l.find((a) => a.av && cleAlbum(a.av) === k) || l.find((a) => (a.re || []).some((x) => cleAlbum(x.nom) === k || (x.av && cleAlbum(x.av) === k))) || null; }
+  // l'album « b » entre dans « a », sans doublon. Il est gardé de côté, avec les photos qu'il apporte, pour pouvoir les séparer de nouveau
+  reunir(a, b) { const s = new Set(a.ids), aj = []; b.ids.forEach((x) => { const i = this.items.get(x); if (!i || i.z) return; const id = this.versions.principale(i).id; if (!s.has(id)) { s.add(id); aj.push(id); } }); const { pf, r, ...reste } = b; if (!a.couv) { const l = a.ids.map((x) => this.items.get(x)).filter((i) => i && !i.x && !i.z).sort((x, y) => x.t - y.t)[0]; if (l) a.couv = l.id; } a.re = [...(a.re || []), { ...reste, ids: [...b.ids], aj }]; a.ids = [...s]; b.z = 1; b.ids = []; b.dans = a.id; delete b.re; delete b.pf; }
+  separerAlbum(a, id) { const x = (a.re || []).find((y) => y.id === id), b = this.albums.get(id); if (!x || !b) return null; const { aj, ...av } = x, s = new Set(aj); a.ids = a.ids.filter((y) => !s.has(y)); a.re = a.re.filter((y) => y !== x); if (!a.re.length) delete a.re; delete b.z; delete b.dans; Object.assign(b, av); return b; }
+  suivre(id) { let a = this.albums.get(id); for (let k = 0; a && a.z && a.dans && k < 20; k++) a = this.albums.get(a.dans); return a; } // un album réuni à un autre mène à celui-ci
   album(nom) { const a = { album: 1, id: 'a' + crypto.randomBytes(6).toString('hex'), nom: forme(nom).slice(0, 100) || 'Sans titre', ids: [], cree: Date.now() }; this.albums.set(a.id, a); return a; }
 }
 function hacher(f) { return new Promise((ok, ko) => { const h = crypto.createHash('sha256'); fs.createReadStream(f, { highWaterMark: 1 << 18 }).on('data', (b) => h.update(b)).on('error', ko).on('end', () => ok(h.digest('hex'))); }); }

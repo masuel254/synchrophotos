@@ -94,7 +94,7 @@ class Reprise {
   classer(p, i) { // un album par sous-dossier ; s'il en existe un du même nom, on le complète
     const x = p.indexOf('/'); if (x < 0) return; const d = p.slice(0, x);
     if (!this.albums.has(d)) { let a = this.mag.albumNomme(d); if (!a) { a = this.mag.album(d.normalize('NFC')); this.mag.ecrire([a]); } this.noter([{ d, a: a.id }]); }
-    const a = this.mag.albums.get(this.albums.get(d)); if (a && !a.z && !a.ids.includes(i.id)) { a.ids.push(i.id); this.sales.add(a); }
+    const a = this.mag.suivre(this.albums.get(d)); if (a && !a.z && !a.ids.includes(i.id)) { a.ids.push(i.id); this.sales.add(a); }
   }
 }
 module.exports = { Reprise, dateDossier, dater };

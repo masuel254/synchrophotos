@@ -115,7 +115,7 @@ async function ecrireFlux(req, f, pos, max, mes) {
   if (mes) { mes.h = h.digest('hex'); mes.disque = disque; } return n;
 }
 const vue = (i) => (i.z || i.vd ? { id: i.id, z: 1, r: i.r } : { id: i.id, n: i.n, k: i.k, s: i.s, t: i.t, d: i.d, la: i.la, lo: i.lo, v: i.v, c: i.c, vc: i.vc, vp: i.vp, vr: i.vr, nv: i.nv, pa: i.pa, le: i.le, f: i.f, x: i.x, m: i.m, ro: i.ro, re: i.re, vl: i.vl, so: i.so, og: i.og && { x: i.og.x, s: i.og.s }, va: i.va, dn: i.dn, ds: i.ds, lv: i.lv, ap: i.ap, vs: mag.versions.autres(i).map((x) => x.s), r: i.r });
-const vueA = (a) => (a.z ? { id: a.id, z: 1, r: a.r } : { id: a.id, nom: a.nom, ids: a.ids, c: a.couv, av: a.av, lb: a.libre, pf: a.pf, r: a.r });
+const vueA = (a) => (a.z ? { id: a.id, z: 1, r: a.r } : { id: a.id, nom: a.nom, ids: a.ids, c: a.couv, av: a.av, lb: a.libre, pf: a.pf, re: a.re && a.re.map((x) => ({ id: x.id, nom: x.nom, n: x.ids.length })), r: a.r });
 // date envoyée par le raccourci : ISO 8601, ou telle que l'iPhone l'écrit en français (« 22 déc. 2026 à 18:04 », « 22/12/2026 18:04:30 »)
 const MOIS = ['janv', 'fév', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'];
 const dateIso = (s) => {
@@ -219,6 +219,10 @@ async function api(req, res, u, p) {
   }
   if ((m = /^albums(?:\/(a[0-9a-f]{12}))?$/.exec(p)) && M === 'POST') {
     const o = await lireJson(req); let a = m[1] ? mag.albums.get(m[1]) : null; if (m[1] && (!a || a.z)) throw new Refus(404, 'album inconnu'); if (!a) { if (!String(o.nom || '').trim()) throw new Refus(400, 'Donne un nom à l\'album.'); a = mag.album(o.nom); }
+    else if (o.reunir) {
+      const b = mag.albums.get(String(o.reunir)); if (!b || b.z || b === a) throw new Refus(404, 'L\'autre album n\'existe plus.'); if (a.pf > Date.now() && !['garder', 'stop'].includes(o.lien) && b.ids.some((x) => !a.ids.includes(x))) throw new Refus(409, 'Cet album est partagé par un lien. Recommence pour choisir si le lien continue.');
+      if (o.lien === 'stop') part.arreter(a); if (b.pf) part.arreter(b); mag.reunir(a, b); mag.ecrire([a, b]); return oui({ albums: [vueA(a), vueA(b)] });
+    } else if (o.separer) { const b = mag.separerAlbum(a, String(o.separer)); if (!b) throw new Refus(404, 'Ces albums ne sont plus réunis.'); mag.ecrire([a, b]); return oui({ albums: [vueA(a), vueA(b)] }); }
     else if (o.supprimer) { a.z = 1; a.ids = []; mag.ecrire([a]); return oui(); } else if (o.nom !== undefined && String(o.nom).trim()) mag.renommer(a, o.nom, o.libre);
     if (Array.isArray(o.ajouter)) { const s = new Set(a.ids); o.ajouter.forEach((x) => { const i = mag.items.get(String(x)); if (i && !i.z) s.add(mag.versions.principale(i).id); }); a.ids = [...s]; } if (Array.isArray(o.retirer)) { const s = new Set(o.retirer); a.ids = a.ids.filter((x) => !s.has(x)); } if (o.couverture && a.ids.includes(o.couverture)) a.couv = o.couverture;
     if (!m[1]) mag.harmoniser(a); // album neuf : le mois manquant est pris dans ses photos, si elles sont sûres
