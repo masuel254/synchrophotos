@@ -2,8 +2,7 @@
 // Utilise les outils d'app.js, chargé juste après.
 'use strict';
 const LV = {
-  brutes: new Set(), depart: null, // vidéos stabilisées que l'on préfère voir telles quelles, et l'instant où reprendre après un changement
-  adresse: (i) => (i.sb && !LV.brutes.has(i.id) ? media('s/' + i.id) : i.vl ? media('l/' + i.id) : orig(i)), t: 0,
+  adresse: (i) => (i.vl ? media('l/' + i.id) : orig(i)), t: 0,
   // appelé à chaque vidéo ouverte : un seul appui la lance, et la barre du bas remplace celle de l'iPhone, trop petite pour avancer dans une longue vidéo
   suivre(i, page, relire) {
     clearTimeout(LV.t); const v = page && $('video', page); if (!v) return; const B = $('#lecteur'), m = document.createElement('div'); m.className = 'marche'; m.innerHTML = `<button aria-label="Lire la vidéo">${ic('lire')}</button><span><i></i>Chargement…</span>`; page.append(m); let parti = false, att = 0, bas = null;
@@ -11,7 +10,7 @@ const LV = {
     const lire = () => { patiente(); const p = v.play(); if (p) p.catch((e) => { if (e.name === 'NotAllowedError' && v.isConnected) montre('pret'); }); }; // l'iPhone refuse parfois de démarrer seul : le bouton attend alors un appui
     $('button', m).onclick = (e) => { e.stopPropagation(); lire(); }; v.onpointerdown = (e) => { bas = [e.clientX, e.clientY]; }; v.onclick = (e) => { if (bas && Math.hypot(e.clientX - bas[0], e.clientY - bas[1]) > 10) return; if (!parti || v.paused) lire(); else B.classList.toggle('nu'); };
     const barre = LV.barre(i, v, lire);
-    v.onplaying = () => { parti = true; montre(''); barre(); }; v.ontimeupdate = () => { if (m.classList.contains('charge') && !v.paused && v.readyState > 2) montre(''); barre(); }; v.onwaiting = () => { if (!v.paused) patiente(); }; v.onseeked = () => { if (v.paused) montre(parti ? '' : 'pret'); barre(); }; v.onpause = () => { montre(v.ended || !parti ? 'pret' : ''); barre(); }; v.onended = () => { parti = false; B.classList.remove('nu'); montre('pret'); barre(); }; v.onprogress = () => barre(); v.onloadedmetadata = () => { const q = LV.depart; LV.depart = null; if (q && q.id === i.id) v.currentTime = q.t; barre(); };
+    v.onplaying = () => { parti = true; montre(''); barre(); }; v.ontimeupdate = () => { if (m.classList.contains('charge') && !v.paused && v.readyState > 2) montre(''); barre(); }; v.onwaiting = () => { if (!v.paused) patiente(); }; v.onseeked = () => { if (v.paused) montre(parti ? '' : 'pret'); barre(); }; v.onpause = () => { montre(v.ended || !parti ? 'pret' : ''); barre(); }; v.onended = () => { parti = false; B.classList.remove('nu'); montre('pret'); barre(); }; v.onloadedmetadata = v.onprogress = () => barre();
     v.onerror = () => { if (v.isConnected && v.getAttribute('src')) { montre(''); LV.probleme(i, page, relire, false); } }; lire();
   },
   // la barre : glisser n'importe où dessus, avec l'image de l'endroit choisi au-dessus du doigt. Le saut se fait au lâcher, donc une seule attente
@@ -56,42 +55,7 @@ const LV = {
   // en petit : ce qu'il faut pour comprendre, et où trouver l'original depuis un ordinateur
   fiche(b, r) { const l = [r.video, r.m && r.m.dit, r.ou && 'Original : SynchroPhotos/' + r.ou].filter(Boolean); if (l.length) $('p', b).insertAdjacentHTML('afterend', '<small>' + l.map(esc).join('<br>') + '</small>'); },
   // (i) d'une vidéo convertie : ne garder que la copie, ou revenir à l'original
-  infos: (i) => (i.d >= 3 && !i.x ? LV.ligneSt(i) : '') + (i.og ? ligne('annuler', 'Remettre l\'original', oct(i.og.s) + ' à la corbeille, effacé pour de bon le ' + LV.fin(i), '', 'data-f="o"') : i.vl && !i.so ? ligne('copie', 'Ne garder que la copie', '' + (i.sb ? 'L\'original d\'un ancien format est encore là' : 'Si tu veux la stabiliser, fais-le avant') + '', '', 'data-f="o"') : ''),
-  // version stabilisée : on la demande, on suit, on l'enlève. La vidéo d'origine n'est jamais touchée
-  stable(i, apres) {
-    if (i.sb) return confirmer('Enlever la version stabilisée ?', 'La vidéo d\'origine reste telle quelle. Tu pourras refaire la stabilisation plus tard.', 'Enlever', async () => { await api('POST', 'stable', { id: i.id, enlever: true }); LV.brutes.delete(i.id); await sync(); apres(true); });
-    feuille('<h1>Stabiliser l\'image</h1><div id="ls"><p>Un instant…</p></div>', async (f) => {
-      const h = $('#ls', f), suivre = async (m, o) => {
-        let r; try { r = await api(m, m === 'GET' ? 'stable?id=' + i.id : 'stable', o); } catch (e) { if (h.isConnected) h.innerHTML = '<p>' + esc(e.statut === 404 ? 'Disponible dès que la Freebox aura installé la dernière version.' : e.message) + '</p>'; return; } LV.st.set(i.id, r); LV.montrer(i); if (m === 'POST' && LV.regarder) LV.regarder(); if (!h.isConnected) return;
-        if (r.etat === 'fait') { fermerF(); await sync().catch(() => {}); apres(true); return dire('Vidéo stabilisée'); }
-        if (r.etat === 'cours' || r.etat === 'attend') { h.innerHTML = `<p><strong>${esc(LV.phrase(r)[0])}</strong><br>${esc(LV.phrase(r)[1])}</p>${r.total ? `<progress max="${r.total}" value="${r.faits}"></progress>` : ''}<p>Tu peux fermer l'appli, la Freebox continue toute seule. L'avancement s'affiche en haut de la vidéo.</p><button class="bouton clair" id="la">Arrêter</button>`; $('#la', f).onclick = () => suivre('POST', { id: i.id, enlever: true }); setTimeout(() => { if (h.isConnected && !$('#feuille').hidden) suivre('GET'); }, 4000); return; }
-        h.innerHTML = (r.etat === 'ko' ? `<p class="erreur" role="alert">La Freebox n'y est pas arrivée.</p><p><small>${esc(r.dit || '')}</small></p>` : '') + '<p>La Freebox prépare une seconde version, plus stable. Les bords sont un peu rognés, et une image floue le reste.</p><p>Pour une longue vidéo, compte plusieurs heures. Ta vidéo d\'origine est gardée, et tu passes de l\'une à l\'autre d\'un appui.</p><button class="bouton" id="la">' + (r.etat === 'ko' ? 'Réessayer' : 'Lancer la stabilisation') + '</button>'; $('#la', f).onclick = (e) => { e.target.disabled = true; suivre('POST', { id: i.id }); };
-      }; suivre('GET');
-    });
-  },
-  // où en est la stabilisation : une phrase, montrée dans les infos et en haut de la vidéo ouverte
-  st: new Map(), regarder: null, gu: 0,
-  phrase(r) {
-    if (r.etat === 'cours') return ['Stabilisation : ' + r.pct + ' %', r.raison ? 'En pause : ' + r.raison : r.total && r.faits >= r.total ? 'Presque finie, la Freebox assemble le tout' : r.faits ? 'Partie ' + (r.faits + 1) + ' sur ' + r.total + (r.reste !== null ? ', encore ' + LV.duree(r.reste) : '') : r.total ? 'Commencée, première partie sur ' + r.total : r.reste ? 'Encore ' + LV.duree(r.reste) : 'En cours'];
-    if (r.etat === 'attend') return ['Stabilisation en attente' + (r.pct ? ', ' + r.pct + ' %' : ''), r.raison ? 'Demande enregistrée. ' + r.raison[0].toUpperCase() + r.raison.slice(1) : 'Demande enregistrée, la Freebox va commencer'];
-    return r.etat === 'ko' ? ['Stabilisation ratée', 'Toucher pour voir pourquoi et réessayer'] : null;
-  },
-  ligneSt(i) { const p = !i.sb && LV.phrase(LV.st.get(i.id) || {}); return ligne('cible', i.sb ? 'Image stabilisée' : p ? p[0] : 'Stabiliser l\'image', i.sb ? 'Prête. La vidéo d\'origine est gardée. Toucher pour l\'enlever' : p ? p[1] : 'Pas encore demandée. Pour une vidéo qui bouge beaucoup', '', 'data-f="st"'); },
-  montrer(i) { const a = $('#feuille [data-f=st]'), h = $('#lecteur .h'), b = h && $('.live', h), p = LV.puce(i); if (a) a.outerHTML = LV.ligneSt(i); if (b) b.outerHTML = p; else if (h && p) h.insertAdjacentHTML('beforeend', p); },
-  // tant que la vidéo reste ouverte, on suit l'avancement ; quand c'est prêt, la lecture en cours n'est pas coupée
-  guetter(i, la, prete) {
-    clearTimeout(LV.gu); LV.regarder = null; if (i.k !== 'v' || i.sb || i.x || !(i.d >= 3)) return; const moi = LV.regarder = async () => {
-      clearTimeout(LV.gu); if (LV.regarder !== moi || !la()) return; let r = null; if (!$('#ls') || $('#feuille').hidden) { try { r = await api('GET', 'stable?id=' + i.id); } catch (e) { if (e.statut) return; } if (LV.regarder !== moi || !la()) return; }
-      if (r) { LV.st.set(i.id, r); if (r.etat === 'fait') { await sync().catch(() => {}); const n = E.items.get(i.id); if (!n || !n.sb || !la()) return; LV.regarder = null; LV.brutes.add(i.id); prete(n); LV.montrer(n); return dire('La version stabilisée est prête', 'Voir', () => { const b = $('#lecteur [data-l=stable]'); if (b) b.click(); }, 10000); } LV.montrer(i); if (r.etat === 'non' || r.etat === 'ko') return; }
-      clearTimeout(LV.gu); LV.gu = setTimeout(moi, 5000);
-    }; moi();
-  },
-  // bouton de la vidéo ouverte : stabilisée ou d'origine, au même endroit de la vidéo
-  puce(i) {
-    if (i.k !== 'v') return ''; if (!i.sb) { const p = LV.phrase(LV.st.get(i.id) || {}); return p ? `<button class="live" data-l="suivi">${ic('cible')}${esc(p[0])}</button>` : ''; }
-    const o = LV.brutes.has(i.id); return `<button class="live${o ? '' : ' joue'}" data-l="stable" aria-pressed="${!o}">${ic('cible')}${o ? 'D\'origine' : 'Stabilisée'}</button>`;
-  },
-  changer(i) { const v = $('#lecteur video'); if (v) LV.depart = { id: i.id, t: v.currentTime }; if (LV.brutes.has(i.id)) LV.brutes.delete(i.id); else LV.brutes.add(i.id); },
+  infos: (i) => (i.og ? ligne('annuler', 'Remettre l\'original', oct(i.og.s) + ' à la corbeille, effacé pour de bon le ' + LV.fin(i), '', 'data-f="o"') : i.vl && !i.so ? ligne('copie', 'Ne garder que la copie', 'L\'original d\'un ancien format est encore là', '', 'data-f="o"') : ''),
   fin: (i) => new Date(i.og.x + 60 * DJ).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }),
   async faire(i, faire, o) { await api('POST', 'lisible', { id: i.id, faire, ...o }); await sync(); },
   original(i, apres) {
