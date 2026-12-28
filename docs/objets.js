@@ -23,7 +23,7 @@ const OB = {
     const r = [], simple = (s) => s.replace(/s$/, ''), m = mots.map(simple);
     for (const o of liste) for (const nom of o.m) { const n = OB.motsDe(nom).map(simple); if (!n.length) continue; for (let k = 0; k + n.length <= m.length; k++) if (n.every((x, j) => x === m[k + j])) r.push({ mot: o.m[0], n: o.n, s: o.s, w: n.map((_, j) => k + j) }); }
     // « marché de Noël » ne cherche pas en plus « marché » et « Noël »
-    return r.filter((a, i) => !r.some((b) => b.w.length > a.w.length && a.w.every((x) => b.w.includes(x))) && r.findIndex((b) => b.mot === a.mot && b.w[0] === a.w[0]) === i);
+    return r.filter((a) => !r.some((b) => b.w.length > a.w.length && a.w.every((x) => b.w.includes(x)))).filter((a, i, l) => l.findIndex((b) => b.mot === a.mot && b.w[0] === a.w[0]) === i);
   },
   // « fort » : pour une situation, combien de photos sont assez sûres sans autre mot pour les trier
   async photos(mot) { let s = new Set(); try { const r = await api('GET', 'objets?mot=' + encodeURIComponent(mot)); s = new Set(r.ids); if (r.fort !== undefined) OB.fort.set(mot, new Set(r.ids.slice(0, r.fort))); } catch (e) { setTimeout(() => OB.ph.delete(mot), 5000); /* Freebox injoignable : redemandé plus tard */ } OB.ph.set(mot, s); },
