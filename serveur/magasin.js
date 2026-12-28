@@ -106,7 +106,7 @@ class Magasin {
     if (i && !i.z) { // déjà là
       fs.rmSync(tmp, { force: true }); let ch = false;
       if (i.x && sup.restaurer) { this.sortir(i); ch = true; }
-      if (i.la === undefined && sup.la !== undefined) { this.lieu(i, sup.la, sup.lo); ch = true; }
+      if ((i.la === undefined || i.le) && sup.la !== undefined) { this.lieu(i, sup.la, sup.lo); ch = true; }
       if (i.dn && sup.t) { i.t = sup.t; delete i.dn; ch = true; }
       if (sup.rk && !(i.rk || []).includes(sup.rk)) { i.rk = [...(i.rk || []), sup.rk].slice(-5); if (Magasin.cle(nom) !== Magasin.cle(i.n) && !i.tn) { i.tn = nom; this.indexer(i); } ch = true; }
       if (i.lv && !sup.lv) { delete i.lv; ch = true; }
@@ -131,7 +131,7 @@ class Magasin {
     } catch (e) { console.error('Versions :', e.message); } // en cas de souci, les deux photos restent affichées
     return { item: it, propre: it, nouveau: true };
   }
-  lieu(i, la, lo, nom) { i.la = la; i.lo = lo; const l = (nom && lieux.nommee(nom, la, lo)) || lieux.chercher(la, lo); if (l) { i.v = l.v; i.c = l.c; } else if (nom !== undefined) { delete i.v; delete i.c; } }
+  lieu(i, la, lo, nom) { delete i.le; i.la = la; i.lo = lo; const l = (nom && lieux.nommee(nom, la, lo)) || lieux.chercher(la, lo); if (l) { i.v = l.v; i.c = l.c; } else if (nom !== undefined) { delete i.v; delete i.c; } }
   async placer(tmp, dos, nom, s, h) {
     fs.mkdirSync(path.join(this.racine, dos), { recursive: true });
     const e = path.extname(nom), b = nom.slice(0, nom.length - e.length);
@@ -155,7 +155,7 @@ class Magasin {
   effacer(i) { // seulement depuis la corbeille ; on garde le nom et la date pour ne pas la renvoyer la nuit suivante
     if (!i.x || i.z) return;
     fs.rmSync(this.chemin(i), { force: true }); if (i.og) fs.rmSync(path.join(this.racine, i.og.p), { force: true }); ['s', 'm', ...[90, 180, 270].flatMap((r) => ['s-' + r, 'm-' + r, 'o-' + r])].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true })); this.oublierRetouches(i.id); fs.rmSync(path.join(this.prive, 'apercus', i.id.slice(0, 2), i.id + '.jpg'), { force: true });
-    if (this.paquet) this.paquet.oublier(i.id); i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp', 'ro', 're', 'vl', 'va', 'og', 'h', 'sb'].forEach((k) => delete i[k]);
+    if (this.paquet) this.paquet.oublier(i.id); i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp', 'ro', 're', 'vl', 'va', 'og', 'h', 'sb', 'le', 'ls'].forEach((k) => delete i[k]);
   }
   // noms harmonisés ; l'ancien reste dans « av » pour pouvoir y revenir, et pour reconnaître l'album. « libre » : nom voulu tel quel. « mo » : nom d'avant le mois pris dans les photos
   harmoniser(un) {

@@ -611,6 +611,26 @@ test('objets : photos rangées sous des mots, visages d\'abord, reprise, liste d
   fs.appendFileSync(path.join(o, 'vecteurs.bin'), 'abc'); fs.writeFileSync(path.join(o, 'mots.jsonl'), '{"id":"' + ids[0] + '","l":"vieux"}\n'); fs.writeFileSync(path.join(o, 'liste'), '0'); e = await tour(); A.equal(vus.length, 3); A.equal(e.faits, 3); A.equal(fs.statSync(path.join(o, 'vecteurs.bin')).size, 3 * FICHE); A.deepEqual((await s.ids('chien')).sort(), [ids[0], ids[2]]); items[0].x = 1; A.deepEqual(await s.ids('chien'), [ids[2]], 'à la corbeille');
   const t = fs.readFileSync(path.join(__dirname, '..', 'installer.sh'), 'utf8'); A.ok(t.includes("'s|serveur/visages.js|serveur/objets.js|'"));
 });
+test('lieu des photos WhatsApp : même image le même jour, sinon rien ; jamais par-dessus un lieu mis à la main', async () => {
+  const { Magasin } = require('../serveur/magasin'), { Semblables } = require('../serveur/semblables'), { LieuxEstimes } = require('../serveur/lieux-estimes'), R = path.join(D, 'estimes'); fs.mkdirSync(path.join(R, '.synchro'), { recursive: true }); const mag = new Magasin(R), T = Date.UTC(2024, 6, 10, 15), J = 864e5, id = (n) => String(n).padStart(20, '0');
+  const src = (n) => { const f = path.join(SRC, 'est' + n + '.png'); if (!fs.existsSync(f)) sh('convert', '-seed', String(n), '-size', '400x300', 'plasma:', '-resize', '1600x1200!', '-fill', 'white', '-draw', `rectangle ${200 + n * 90},300 ${420 + n * 90},800`, '-fill', 'black', '-draw', `circle ${900 - n * 40},600 ${900 - n * 40},480`, f); return f; };
+  // « wa » : passée par WhatsApp, plus petite et bien plus compressée
+  const poser = (n, image, t, plus = {}, wa) => { let f = src(image); if (wa) { const g = path.join(SRC, 'wa' + n + '.jpg'); sh('convert', f, '-resize', '1000x750', '-quality', '55', g); f = g; } const m = mag.miniature(id(n), 'm'), s = mag.miniature(id(n), 's'); fs.mkdirSync(path.dirname(m), { recursive: true }); sh('convert', f, '-resize', '1000x1000', m); sh('convert', f, '-resize', '300x300^', '-gravity', 'center', '-extent', '300x300', s); const i = { id: id(n), n: (wa ? 'IMG-20240710-WA00' : 'IMG_') + n + '.jpg', k: 'p', s: 10, t, m: 1, p: 'Photos/' + n + '.jpg', ...(wa ? {} : { ap: 'Boitier' }), ...plus }; mag.items.set(i.id, i); mag.ecrire([i]); return i; };
+  const ici = { la: 48.1, lo: -1.6, v: 'Rennes', c: 'FR' }, loin = { la: 43.3, lo: 5.4, v: 'Marseille', c: 'FR' };
+  poser(1, 1, T, ici); const a = poser(2, 1, T + 3600e3, {}, true); // la même photo
+  poser(3, 2, T, ici); const b = poser(4, 3, T, {}, true); // le même jour, mais une autre image
+  poser(5, 4, T, ici); poser(6, 4, T + 60e3, loin); const c = poser(7, 4, T + 120e3, {}, true); // deux lieux possibles
+  poser(8, 5, T, ici); const d = poser(9, 5, T, { ...loin }, true); // lieu déjà mis à la main
+  poser(10, 6, T, ici); const e = poser(11, 6, T + 20 * J, {}, true), f = poser(12, 6, T + J, {}, true), g = poser(13, 6, T - J, {}, true); // reçue bien plus tard, le lendemain, ou datée d'avant
+  const h = poser(14, 7, T, {}, true), k = poser(15, 1, T, { ap: 'Boitier', n: 'IMG_9.jpg' }); // l'original arrivera après ; photo d'un appareil, pas une copie reçue
+  const o = { images: (l) => new Semblables(mag, { occupe: () => false }).images(l), occupe: () => false }; let s = new LieuxEstimes(mag, o); await s.tic();
+  A.deepEqual([a.v, a.c, a.le, a.la, a.lo], ['Rennes', 'FR', 1, 48.1, -1.6]); for (const x of [b, c, e, g, h, k]) A.equal(x.la, undefined, x.n); A.equal(d.v, 'Marseille'); A.ok(!d.le); A.equal(f.v, 'Rennes'); A.equal(mag.items.size, 15); A.ok([...mag.items.values()].every((i) => !i.x && !i.z));
+  // redémarrage : rien à refaire ; l'original arrivé ensuite donne son lieu
+  s = new LieuxEstimes(mag, o); A.equal(s.travail().length, 0); poser(16, 7, T - 3600e3, ici); await s.tic(); A.equal(h.v, 'Rennes'); A.equal(h.le, 1);
+  // corrigé à la main : ce n'est plus une estimation, et une vraie position lue plus tard remplace l'estimation
+  mag.lieu(a, 43.3, 5.4, 'Marseille'); A.equal(a.le, undefined); A.equal(new Magasin(R).items.get(f.id).le, 1);
+  const i1 = { la: 1, lo: 1, v: 'X', c: 'FR', le: 1 }; mag.versions.completer(i1, { la: 2, lo: 2, v: 'Y', c: 'FR' }); A.deepEqual(i1, { la: 2, lo: 2, v: 'Y', c: 'FR' });
+});
 test('situations : la plus ressemblante d\'abord, sans photo revue, ni corbeille ; mots uniques', async () => {
   const { Objets, situations, mots, petits, FICHE } = require('../serveur/objets'), S = situations(), d = path.join(D, 'situ'), o = path.join(d, 'objets'); fs.mkdirSync(o, { recursive: true }); A.ok(S.tous.length > 250); A.equal(S.W.length, S.tous.length);
   const nu = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[-'’]/g, ' ').toLowerCase(), pris = new Map(mots().tous.flat().map((x) => [nu(x), 'ancien'])); for (const m of S.tous) for (const x of m) { const a = pris.get(nu(x)); A.ok(!a || a === m[0], x + ' : ' + a + ' et ' + m[0]); pris.set(nu(x), m[0]); }

@@ -62,7 +62,7 @@ class Versions {
     for (const a of this.mag.albums.values()) if (!a.z && a.ids.includes(cache.id)) { a.ids = [...new Set(a.ids.map((x) => (x === cache.id ? garde.id : x)))]; if (a.couv === cache.id) a.couv = garde.id; ch.add(a); }
     return [...ch];
   }
-  completer(g, c) { let ch = false; if (g.la === undefined && c.la !== undefined) { ['la', 'lo', 'v', 'c'].forEach((k) => { if (c[k] !== undefined) g[k] = c[k]; }); ch = true; } if (!g.ds && c.ds) { g.ds = c.ds; ch = true; } if (c.f && !g.f) { g.f = 1; ch = true; } return ch; }
+  completer(g, c) { let ch = false; if ((g.la === undefined || (g.le && !c.le)) && c.la !== undefined) { ['la', 'lo', 'v', 'c', 'le'].forEach((k) => { if (c[k] !== undefined) g[k] = c[k]; else delete g[k]; }); ch = true; } if (!g.ds && c.ds) { g.ds = c.ds; ch = true; } if (c.f && !g.f) { g.f = 1; ch = true; } return ch; }
   separer(i) { const l = this.autres(i); l.forEach((x) => { delete x.vd; x.sv = 1; }); this.de.delete(i.id); if (l.length) i.sv = 1; return l; }
 }
 module.exports = { Versions, empreinte, ecart, pareilles };

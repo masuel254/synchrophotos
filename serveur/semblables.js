@@ -88,4 +88,4 @@ class Semblables {
   }
   garder(ids) { this.gardes.add(ids.join()); if (this.gardes.size > 20000) this.gardes.delete(this.gardes.values().next().value); return this.ecrire(); }
 }
-module.exports = { Semblables, ressemble, pareilles };
+module.exports = { Semblables, ressemble, pareilles, grise };

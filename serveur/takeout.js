@@ -115,7 +115,7 @@ class Takeout {
     for (const [e, w] of [...this.attente]) {
       const b = e.slice(e.lastIndexOf('/') + 1), fi = this.fiche(w.dos, b); if (!fi) continue;
       const i = this.mag.items.get(w.id), d = fi.d;
-      if (i && !i.z) { let ch = false; if (i.dn && d.t) { i.t = meta.murale(d.t * 1000); delete i.dn; ch = true; } if (i.la === undefined && d.la !== undefined) { this.mag.lieu(i, d.la, d.lo); ch = true; } if (d.ds && !i.ds) { i.ds = d.ds; ch = true; } if (d.f && !i.f) { i.f = 1; ch = true; } if (fi.live && !i.lv) { i.lv = 1; ch = true; } const pr = this.mag.versions.principale(i), e = ch ? [i] : []; if (pr !== i && !pr.z && this.mag.versions.completer(pr, i)) e.push(pr); if (e.length) this.mag.ecrire(e); }
+      if (i && !i.z) { let ch = false; if (i.dn && d.t) { i.t = meta.murale(d.t * 1000); delete i.dn; ch = true; } if ((i.la === undefined || i.le) && d.la !== undefined) { this.mag.lieu(i, d.la, d.lo); ch = true; } if (d.ds && !i.ds) { i.ds = d.ds; ch = true; } if (d.f && !i.f) { i.f = 1; ch = true; } if (fi.live && !i.lv) { i.lv = 1; ch = true; } const pr = this.mag.versions.principale(i), e = ch ? [i] : []; if (pr !== i && !pr.z && this.mag.versions.completer(pr, i)) e.push(pr); if (e.length) this.mag.ecrire(e); }
       this.noter([{ k: 'r', e }]);
     }
     this.noter([{ k: 'z', n: a.nom, s: a.taille, p: med.length, e: err }]);
