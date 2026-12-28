@@ -611,6 +611,28 @@ test('objets : photos rangées sous des mots, visages d\'abord, reprise, liste d
   fs.appendFileSync(path.join(o, 'vecteurs.bin'), 'abc'); fs.writeFileSync(path.join(o, 'mots.jsonl'), '{"id":"' + ids[0] + '","l":"vieux"}\n'); fs.writeFileSync(path.join(o, 'liste'), '0'); e = await tour(); A.equal(vus.length, 3); A.equal(e.faits, 3); A.equal(fs.statSync(path.join(o, 'vecteurs.bin')).size, 3 * FICHE); A.deepEqual((await s.ids('chien')).sort(), [ids[0], ids[2]]); items[0].x = 1; A.deepEqual(await s.ids('chien'), [ids[2]], 'à la corbeille');
   const t = fs.readFileSync(path.join(__dirname, '..', 'installer.sh'), 'utf8'); A.ok(t.includes("'s|serveur/visages.js|serveur/objets.js|'"));
 });
+test('lieu des photos sans position, d\'après leur journée : même paysage, même endroit, sinon rien', async () => {
+  const { Magasin } = require('../serveur/magasin'), { LieuxJour } = require('../serveur/lieux-jour'), { FICHE } = require('../serveur/objets'), Q = path.join(D, 'journee'), dossier = path.join(Q, '.synchro', 'objets'); fs.mkdirSync(dossier, { recursive: true });
+  const mag = new Magasin(Q), J = 864e5, T = Date.UTC(2024, 1, 1, 12), id = (n) => String(n).padStart(20, '0'), H = 36e5; let n = 0; const vec = [];
+  // « paysage » : une direction de l'espace ; « flou » : à quel point la photo s'en éloigne
+  const p = (j, h, paysage, x = {}, flou = 0.2) => { const i = { id: id(++n), n: 'IMG_' + n + '.jpg', ap: 'Tel', k: 'p', s: 1, t: T + j * J + h * H, m: 1, p: 'P/' + n, ...x }; if (x.v) i.v = x.v; mag.items.set(i.id, i); mag.ecrire([i]); if (paysage) { const b = Buffer.alloc(FICHE); b.write(i.id, 'latin1'); b.writeInt8(100, 24 + paysage); b.writeInt8(Math.round(100 * flou), 24 + 100 + n); vec.push(b); } return i; };
+  const A1 = { la: -23.105, lo: -44.205, v: 'Ilha Grande', vr: 'Rio de Janeiro', c: 'BR', vc: 'Angra dos Reis' }, A2 = { ...A1, la: -23.18, lo: -44.13 }, W = { ap: undefined, n: 'IMG-20240201-WA0001.jpg' };
+  // jour 0 : deux plages de la même île
+  p(0, 0, 1, A1); p(0, 1, 1, A1); p(0, 3, 2, A2); const a = p(0, 2, 1), b = p(0, 2, 5), c = p(0, 2, 2, W), d = p(0, 2, 6, W), e = p(0, 2, 5, { n: 'Capture.png', ap: undefined }), f = p(0, 2, 1, { ls: 1 }), g = p(0, 9, 7), h = p(0, 2, 1, { dn: 1 });
+  // jour 1 : deux villes éloignées ; seul le paysage reconnu donne un lieu
+  const R = { la: 48.11, lo: -1.68, v: 'Rennes', vr: 'Bretagne', c: 'FR' }, M = { la: 43.2965, lo: 5.3698, v: 'Marseille', c: 'FR' }; p(1, 0, 10, R); p(1, 4, 11, M); const k = p(1, 1, 12), l = p(1, 1, 11);
+  // jour 2 : le même paysage à deux endroits éloignés : on ne choisit pas ; entre deux photos du même appareil au même endroit : le point précis
+  p(2, 0, 20, R); p(2, 4, 20, M); const m = p(2, 6, 20); p(2, 0.1, 21, R); const o = p(2, 0.05, 22), q = p(2, 0.05, 22, { ap: 'Autre' });
+  // jour 3 : seulement une photo déjà estimée, qui ne sert pas de référence
+  p(3, 0, 30, { ...R, le: 1 }); p(3, 1, 30, { ...R, le: 1 }); const r = p(3, 0, 30);
+  for (let x = 0; x < 400; x++) { const y = Buffer.alloc(FICHE); y.write(id(9000 + x), 'latin1'); y.writeInt8(100, 24 + 130 + (x % 380)); vec.push(y); } fs.writeFileSync(path.join(dossier, 'vecteurs.bin'), Buffer.concat(vec));
+  const op = { dossier, occupe: () => false }; let s = new LieuxJour(mag, op); await s.tic(); const etat = (i) => [i.v, i.la, i.le, i.pa];
+  A.deepEqual(etat(a), ['Ilha Grande', -23.105, 2, undefined]); A.deepEqual([b.v, b.vr, b.le, b.pa, b.vp, b.vc], ['Ilha Grande', 'Rio de Janeiro', 3, 1, undefined, undefined]); A.deepEqual(etat(c), ['Ilha Grande', -23.18, 2, undefined]);
+  for (const [nom, i] of Object.entries({ d, e, f, g, h, k, m, q, r })) A.equal(i.la, undefined, nom); A.deepEqual(etat(l), ['Marseille', 43.2965, 2, undefined]); A.deepEqual(etat(o), ['Rennes', 48.11, 2, undefined]);
+  // rien de neuf : rien n'est récrit ; puis une photo d'une autre ville arrive ce jour-là : le lieu général n'est plus sûr, le lieu précis reste ; un nom choisi à la main ne bouge plus
+  await s.tic(); const av = fs.statSync(path.join(Q, '.synchro', 'catalogue.jsonl')).size; s = new LieuxJour(mag, op); await s.tic(); A.equal(fs.statSync(path.join(Q, '.synchro', 'catalogue.jsonl')).size, av);
+  mag.baptiser(c, 'Praia Test'); mag.ecrire([c]); p(0, 5, 0, M); s = new LieuxJour(mag, op); await s.tic(); A.equal(b.la, undefined); A.equal(b.le, undefined); A.equal(a.le, 2); A.deepEqual([c.v, c.le], ['Praia Test', 4]);
+});
 test('vrai nom des lieux : île, région, village ; nom donné à la main gardé ; photos déjà là renommées sans bouger', async () => {
   const L = require('../serveur/lieux'), I = require('../serveur/iles'), n = (la, lo) => { const r = L.chercher(la, lo) || {}; return [r.vp, r.v, r.vr, r.vc, r.c].map((x) => x || '').join('|'); };
   A.equal(n(-23.105, -44.205), '|Ilha Grande|Rio de Janeiro|Angra dos Reis|BR'); A.equal(n(-23.007, -44.318), '|Angra dos Reis|Rio de Janeiro||BR'); A.equal(n(40.56, 8.315), '|Alghero|Sardaigne||IT'); A.equal(n(41.92, 8.74), '|Ajaccio|Corse||FR'); A.equal(n(36.461, 25.376), 'Oía|Santorin|Égée-Méridionale||GR'); A.equal(n(48.11, -1.68), '|Rennes|Bretagne||FR'); A.equal(L.chercher(45, -30), null); A.equal(L.chercher(NaN, 1), null);

@@ -136,7 +136,7 @@ class Magasin {
     lieux.CHAMPS.forEach((k) => { if (!main || k !== 'c') delete i[k]; }); i.la = la; i.lo = lo; const l = lieux.chercher(la, lo); if (main && nom) { this.baptiser(i, nom, main.c, l); if (main.pa) i.pa = 1; } else this.nommer(i, (nom && lieux.nommee(nom, la, lo)) || l);
   }
   nommer(i, l) { ['v', 'c', 'vr', 'vc', 'vp'].forEach((k) => { if (l && l[k]) i[k] = l[k]; else delete i[k]; }); }
-  baptiser(i, nom, c, l = lieux.chercher(i.la, i.lo)) { const n = String(nom).replace(/\s+/g, ' ').trim().slice(0, 100); this.nommer(i, l); delete i.nv; if (!n) return; const base = i.v; delete i.vp; i.v = n; i.nv = 1; if (c) i.c = c; if (base && base !== n && !i.vc) i.vc = base; if (i.vc === n) delete i.vc; if (i.vr === n) delete i.vr; }
+  baptiser(i, nom, c, l = lieux.chercher(i.la, i.lo)) { const n = String(nom).replace(/\s+/g, ' ').trim().slice(0, 100); this.nommer(i, l); delete i.nv; if (!n) return; if (i.le) i.le = 4; const base = i.v; delete i.vp; i.v = n; i.nv = 1; if (c) i.c = c; if (base && base !== n && !i.vc) i.vc = base; if (i.vc === n) delete i.vc; if (i.vr === n) delete i.vr; }
   async placer(tmp, dos, nom, s, h) {
     fs.mkdirSync(path.join(this.racine, dos), { recursive: true });
     const e = path.extname(nom), b = nom.slice(0, nom.length - e.length);

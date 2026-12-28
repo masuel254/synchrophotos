@@ -49,4 +49,4 @@ class LieuxEstimes {
     } catch (e) { console.error('Lieux estimés :', e.message); } finally { this.actif = false; }
   }
 }
-module.exports = { LieuxEstimes, meme };
+module.exports = { LieuxEstimes, meme, recue, saine, jour, km };
