@@ -55,4 +55,11 @@ async function poser(mag, suites, souffler) {
   }
   return faits;
 }
-module.exports = { estimer, dansNom, poser };
+// Photos de l'iPhone rangées à une vieille date cachée dans l'image (0.1.100 et avant) : on reprend celle que l'iPhone avait donnée. Une seule fois, sans toucher aux dates corrigées à la main.
+async function reprendreIphone(mag) {
+  const fs = require('fs'), path = require('path');
+  const f = path.join(mag.prive, 'dates-iphone.json'); if (fs.existsSync(f)) return 0; let n = 0;
+  for (const i of [...mag.items.values()]) { const t = (i.rk || [])[0]; if (i.z || i.q !== 'raccourci' || i.dn || i.es || typeof t !== 'number' || Math.abs(t - i.t) < 36e5) continue; const m = await meta.lire(mag.chemin(i), i.n); if (m.fa && m.t === i.t) { i.t = t; mag.ecrire([i]); n++; } }
+  fs.writeFileSync(f, JSON.stringify({ n })); return n;
+}
+module.exports = { estimer, dansNom, poser, reprendreIphone };
