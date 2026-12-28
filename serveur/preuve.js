@@ -19,7 +19,7 @@ class Preuve {
   }
   // toute la liste d'un coup (version rapide)
   liste(l, ici = Date.now()) { this.neuf(l.length, ici); const p = this.p; for (const x of l) { p.l.push({ cle: x.cle, t: x.t || null, vu: ici }); this.note(p, x, ici); } this.conclure(ici); this.sauver(); }
-  note(p, { cle, nom, t, la }, ici) { this.manque.delete(cle); if (la) p.attend.delete(cle); else { p.attend.add(cle); this.manque.set(cle, { cle, nom: String(nom).slice(0, 120), t: t || null, vu: ici }); if (!this.ts) { this.ts = setTimeout(() => { this.ts = null; this.sauver(); }, 3000); this.ts.unref(); } } }
+  note(p, { cle, nom, t, la }, ici) { const av = this.manque.get(cle); this.manque.delete(cle); if (la) p.attend.delete(cle); else { p.attend.add(cle); this.manque.set(cle, { cle, nom: String(nom).slice(0, 120), t: t || null, vu: ici, depuis: av ? av.depuis || av.vu : ici }); if (!this.ts) { this.ts = setTimeout(() => { this.ts = null; this.sauver(); }, 3000); this.ts.unref(); } } }
   // photo reçue et rangée sur le disque
   recue(cle, ici = Date.now()) { const la = this.manque.delete(cle), p = this.p; if (p) { p.attend.delete(cle); p.t = ici; this.conclure(ici); } if (la) this.sauver(); }
   // arrivées par un autre chemin (choisies dans l'appli, dépôt Google), ou plus sur l'iPhone d'après le propriétaire
@@ -27,7 +27,7 @@ class Preuve {
   oublier() { this.manque.clear(); this.sauver(); }
   conclure(ici) {
     const p = this.p; if (p.fini || !p.total || p.l.length < p.total) return; const vus = new Set(p.l.map((x) => x.cle)); for (const k of p.attend) if (vus.has(k)) return;
-    const debut = p.l[0].vu, min = p.l.reduce((m, x) => (x.t && x.t < m ? x.t : m), Infinity); p.fini = true; this.e.passage = { t: debut, total: p.total, fini: true };
+    const debut = p.l[0].vu, min = p.l.reduce((m, x) => (x.t && x.t < m ? x.t : m), Infinity); p.fini = true; this.e.fini = debut; this.e.passage = { t: debut, total: p.total, fini: true };
     if (min < Infinity) {
       const a = murale(debut), de = Math.min(min, a); // une photo qui manquait et que le raccourci ne trouve plus n'est plus sur l'iPhone
       for (const [k, x] of this.manque) if (!vus.has(k) && x.t && x.t >= de && x.t <= a) this.manque.delete(k);
