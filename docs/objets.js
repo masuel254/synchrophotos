@@ -2,21 +2,38 @@
 // Utilise les outils d'app.js, chargé juste après.
 'use strict';
 const OB = {
-  l: null, ph: new Map(), t: 0, // l : les mots connus ; ph : les photos de chaque mot, demandées à la Freebox quand on le cherche
+  l: null, ph: new Map(), fort: new Map(), t: 0, // l : les mots connus ; ph : les photos de chaque mot, demandées à la Freebox quand on le cherche
   lire() { if (!OB.l) { try { OB.l = JSON.parse(localStorage.getItem('objets')); } catch (e) { OB.l = null; } } return OB.l; },
   // rend « vrai » si quelque chose a changé
   async charger() {
     if (Date.now() - OB.t < 60e3) return false; OB.t = Date.now(); const avant = JSON.stringify(OB.lire()?.mots), r = await api('GET', 'objets'); OB.l = r; try { localStorage.setItem('objets', JSON.stringify(r)); } catch (e) { /* mémoire de l'iPhone pleine */ }
     if (JSON.stringify(r.mots) === avant) return false; OB.ph.clear(); return true;
   },
+  // une phrase comme « Virginie qui est en train de fumer un cigare » : seuls les mots utiles restent
+  VIDES: new Set(['qui', 'quelqu', 'un', 'une', 'photo', 'photos', 'se', 's', 'sa', 'son', 'ses', 'est', 'sont', 'sur', 'sous', 'ou', 'mon', 'ma', 'mes', 'nos', 'elle', 'il', 'on', 'fait', 'faire']),
+  motsDe(t) { const m = motsDe(String(t).replace(/\ben train (de |d['’])/gi, ' ')), u = m.filter((w) => !OB.VIDES.has(w)); return u.length ? u : m; },
+  // faute de frappe : le mot connu le plus proche, si une seule lettre change (les lettres doublées ne comptent pas). Rien pour les mots courts
+  proche(mot, liste = OB.lire()?.mots || []) {
+    const serre = (x) => x.replace(/s$/, '').replace(/(.)\1+/g, '$1'), a = serre(mot); if (mot.length < 5 || /\d/.test(mot)) return null; let quasi = null;
+    const une = (x, y) => { if (Math.abs(x.length - y.length) > 1) return false; let i = 0; while (i < x.length && x[i] === y[i]) i++; const u = x.slice(i), v = y.slice(i); return u.slice(1) === v.slice(1) || u.slice(1) === v || u === v.slice(1) || (u[0] === v[1] && u[1] === v[0] && u.slice(2) === v.slice(2)); };
+    for (const o of liste) for (const nom of o.m) { const n = OB.motsDe(nom); if (n.length !== 1 || n[0].length < 5) continue; const b = serre(n[0]); if (a === b) return n[0]; if (!quasi && a.length > 4 && a[0] === b[0] && une(a, b)) quasi = n[0]; } return quasi;
+  },
   // les mots de la liste écrits dans la recherche ; « w » : les rangs des mots de la phrase qu'ils couvrent (« coucher de soleil » en prend deux)
   trouver(mots, liste = OB.lire()?.mots || []) {
     const r = [], simple = (s) => s.replace(/s$/, ''), m = mots.map(simple);
-    for (const o of liste) for (const nom of o.m) { const n = motsDe(nom).map(simple); if (!n.length) continue; for (let k = 0; k + n.length <= m.length; k++) if (n.every((x, j) => x === m[k + j])) r.push({ mot: o.m[0], n: o.n, w: n.map((_, j) => k + j) }); }
+    for (const o of liste) for (const nom of o.m) { const n = OB.motsDe(nom).map(simple); if (!n.length) continue; for (let k = 0; k + n.length <= m.length; k++) if (n.every((x, j) => x === m[k + j])) r.push({ mot: o.m[0], n: o.n, s: o.s, w: n.map((_, j) => k + j) }); }
     // « marché de Noël » ne cherche pas en plus « marché » et « Noël »
     return r.filter((a, i) => !r.some((b) => b.w.length > a.w.length && a.w.every((x) => b.w.includes(x))) && r.findIndex((b) => b.mot === a.mot && b.w[0] === a.w[0]) === i);
   },
-  async photos(mot) { let s = new Set(); try { s = new Set((await api('GET', 'objets?mot=' + encodeURIComponent(mot))).ids); } catch (e) { setTimeout(() => OB.ph.delete(mot), 5000); /* Freebox injoignable : redemandé plus tard */ } OB.ph.set(mot, s); },
+  // « fort » : pour une situation, combien de photos sont assez sûres sans autre mot pour les trier
+  async photos(mot) { let s = new Set(); try { const r = await api('GET', 'objets?mot=' + encodeURIComponent(mot)); s = new Set(r.ids); if (r.fort !== undefined) OB.fort.set(mot, new Set(r.ids.slice(0, r.fort))); } catch (e) { setTimeout(() => OB.ph.delete(mot), 5000); /* Freebox injoignable : redemandé plus tard */ } OB.ph.set(mot, s); },
+  // rang d'une photo parmi les situations cherchées, la plus ressemblante d'abord ; null si aucune situation n'est cherchée
+  ordre(choses) { const l = [...new Set(choses.filter((o) => o.s && OB.ph.get(o.mot)).map((o) => o.mot))].map((m) => new Map([...OB.ph.get(m)].map((id, k) => [id, k]))); return l.length ? (id) => l.reduce((t, m) => t + (m.has(id) ? m.get(id) : 0), 0) : null; },
+  // pourquoi rien n'est trouvé : un mot que la Freebox ne connaît pas, ou des mots connus qui ne vont pas ensemble
+  pourquoi(mots, inconnus) {
+    const g = (l) => l.map((m) => '« ' + m + ' »').join(' et '); if (inconnus.length) return [inconnus.length > 1 ? 'Mots inconnus' : 'Mot inconnu', 'Je ne connais pas ' + g(inconnus) + '. Essaie un mot plus courant, comme fumer, danser, plage ou chien.'];
+    const e = OB.lire()?.nuit, reste = e && e.total ? e.total - e.faits : 0; return ['Aucune photo trouvée', (mots.length > 1 ? 'Je connais ces mots, mais aucune photo ne réunit ' + g(mots) + '.' : 'Je connais ce mot, mais aucune photo n\'y ressemble assez.') + (reste > 200 ? ' La Freebox a encore ' + nb(reste) + ' photos à regarder.' : '')];
+  },
   grand: (m) => m.charAt(0).toUpperCase() + m.slice(1),
   // on peut chercher ces mots, mais les proposer n'aide pas
   TAIRE: new Set(['selfie', 'portrait', 'groupe', 'enfant', 'document', 'capture d\'écran', 'ticket', 'chaise', 'lunettes de soleil', 'chapeau', 'maillot de bain', 'hôpital', 'nuit', 'chambre', 'salon', 'vieille photo']),

@@ -241,7 +241,7 @@ async function api(req, res, u, p) {
     if (o.action === 'ajouter') { const r = pers.ajouterMain(o); if (!r) throw new Refus(400, 'Ce visage ne peut pas être ajouté.'); return oui({ groupe: pers.vue(r.g), visage: r.v, neuf: r.neuf }); }
     const g = pers.agir(o); return oui({ groupe: g ? pers.vue(g) : null });
   }
-  if (p === 'objets' && M === 'GET') { const mot = u.searchParams.get('mot'); if (mot === null) return oui({ mots: await objets.liste(), nuit: objetsBilan() }); const ids = await objets.ids(mot); if (!ids) throw new Refus(404, 'Ce mot n\'est pas dans la liste.'); return oui({ ids }); }
+  if (p === 'objets' && M === 'GET') { const mot = u.searchParams.get('mot'); if (mot === null) return oui({ mots: await objets.liste(), nuit: objetsBilan() }); const ids = await objets.ids(mot); if (ids) return oui({ ids }); const r = await objets.proches(mot); if (!r) throw new Refus(404, 'Ce mot n\'est pas dans la liste.'); return oui(r); }
   if (p === 'objets' && M === 'POST') { consigner(OBJ, (await lireJson(req)).arret); return oui({ nuit: objetsBilan() }); }
   if (p === 'partages' && M === 'GET') return oui({ partage: part.de(String(u.searchParams.get('album'))) });
   if (p === 'partages' && M === 'POST') { const o = await lireJson(req), a = mag.albums.get(String(o.album)); if (!a || a.z) throw new Refus(404, 'album inconnu'); if (o.arret) part.arreter(a); else if (!part.ouvrir(a, o.jours)) throw new Refus(400, 'durée incorrecte'); return oui({ partage: part.de(a.id), album: vueA(a) }); }
