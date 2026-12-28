@@ -10,8 +10,9 @@ const ME = {
   // à garder d'office : les favorites ; sinon celle qui est dans un album, puis la plus lourde, souvent la plus nette
   meilleure(g) { const al = new Set(); E.albums.forEach((a) => a.ids.forEach((x) => al.add(x))); const f = g.filter((i) => i.f); if (f.length) return new Set(f.map((i) => i.id)); return new Set([g.slice().sort((a, b) => (al.has(b.id) ? 1 : 0) - (al.has(a.id) ? 1 : 0) || b.s - a.s)[0].id]); },
   gardees(g) { const k = g.map((i) => i.id).sort().join(); if (!ME.choix.has(k)) ME.choix.set(k, ME.meilleure(g)); return ME.choix.get(k); },
-  async charger() { ME.r = await api('GET', 'semblables'); },
-  avance: () => (ME.r && ME.r.faits < ME.r.total ? 'La Freebox cherche encore : ' + Math.floor(ME.r.faits / ME.r.total * 100) + ' %' : ''),
+  // « regle » : la liste faite avec l'ancienne règle, trop large, n'est plus montrée du tout. Il faut celle de la règle stricte
+  async charger() { const r = await api('GET', 'semblables'); ME.vieille = !(r.regle >= 2); ME.r = ME.vieille ? { groupes: [], faits: 0, total: 0 } : r; },
+  avance: () => (ME.vieille ? 'La liste est refaite avec une règle bien plus stricte. Reviens un peu plus tard.' : ME.r && ME.r.faits < ME.r.total ? 'La Freebox cherche encore : ' + Math.floor(ME.r.faits / ME.r.total * 100) + ' %' : ''),
   // tout ce qui est marqué « Corbeille », dans tous les groupes trouvés, même ceux pas encore affichés. Un groupe sans photo gardée est laissé tel quel.
   aOter() { const l = []; for (const g of ME.groupes()) { const k = ME.gardees(g), t = g.filter((i) => !k.has(i.id)); if (t.length && t.length < g.length) l.push({ t, g: g.filter((i) => k.has(i.id)) }); } return l; },
   // le dernier grand ménage, gardé sur l'iPhone pour pouvoir tout remettre : photos enlevées, et photos ajoutées à leur place dans les albums
@@ -54,7 +55,7 @@ const ME = {
   },
   photos() {
     const t = 'Photos presque identiques'; if (!ME.r) { V.innerHTML = haut(t); ME.charger().then(() => { if (R.nom === 'menage' && R.arg === 'photos') ME.photos(); }).catch((e) => dire(e.message)); return; }
-    const g = ME.groupes(); V.innerHTML = haut(t) + (g.length ? `<div class="texte"><p>Touche une photo pour la voir en grand, et le rond pour choisir celles que tu gardes. ${esc(ME.avance())}</p></div><div class="toutoter"><button class="bouton" id="totout"></button></div><div id="lots">${g.slice(0, ME.n).map((x) => { const k = ME.gardees(x); return ME.lot([...x.filter((i) => k.has(i.id)), ...x.filter((i) => !k.has(i.id))]); }).join('')}</div>${g.length > ME.n ? `<div class="bloc"><button class="bouton clair" id="suite">Voir la suite (${nb(g.length - ME.n)})</button></div>` : ''}` : vide('ok', 'Tout est trié', ME.avance() || 'Aucune photo presque identique.'));
+    const g = ME.groupes(); V.innerHTML = haut(t) + (g.length ? `<div class="texte"><p>Touche une photo pour la voir en grand, et le rond pour choisir celles que tu gardes. ${esc(ME.avance())}</p></div><div class="toutoter"><button class="bouton" id="totout"></button></div><div id="lots">${g.slice(0, ME.n).map((x) => { const k = ME.gardees(x); return ME.lot([...x.filter((i) => k.has(i.id)), ...x.filter((i) => !k.has(i.id))]); }).join('')}</div>${g.length > ME.n ? `<div class="bloc"><button class="bouton clair" id="suite">Voir la suite (${nb(g.length - ME.n)})</button></div>` : ''}` : vide('ok', ME.vieille || ME.avance() ? 'Rien pour l\'instant' : 'Tout est trié', ME.avance() || 'Aucune photo presque identique.'));
     if ($('#totout')) $('#totout').onclick = ME.demander; ME.total();
     if ($('#suite')) $('#suite').onclick = () => { ME.n += 20; const y = V.scrollTop; ME.photos(); entete(); V.scrollTop = y; }; const h = $('#lots'); if (!h) return;
     h.onclick = async (e) => {
