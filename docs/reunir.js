@@ -25,7 +25,7 @@ const REU = {
       $$('[data-r]', f).forEach((z) => { z.onclick = async () => { fermerF(); try { await REU.faire(a, { reunir: b.id, lien: z.dataset.r }); dire('Albums réunis : ' + a.nom + '.', 'Annuler', () => REU.separer(a.id, b.id), 10000); } catch (e) { dire(e.message); } }; });
     });
   },
-  async faire(a, o) { const r = await api('POST', 'albums/' + a.id, o); if (!r.albums) throw new Error('Disponible dès que la Freebox aura installé la dernière version.'); absorber({ items: [], albums: r.albums }); garder(); if (R.nom === 'album' && R.arg === a.id) rafraichir(); else aller('album-' + a.id); },
+  async faire(a, o) { const r = await api('POST', 'albums/' + a.id, o); if (!r.albums) throw new Error('Disponible dès que la Freebox aura installé la dernière version.'); absorber({ items: [], albums: r.albums }); garder(); if (R.nom === 'album' && R.arg === a.id) rafraichir(); else if (R.nom === 'album') remplacer('album-' + a.id); else aller('album-' + a.id); },
   async separer(a, b) { await REU.faire({ id: a }, { separer: b }); dire('Les deux albums sont de nouveau séparés.'); },
 };
 
