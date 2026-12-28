@@ -2,7 +2,7 @@
 // Utilise les outils d'app.js, chargé juste après.
 'use strict';
 const OB = {
-  l: null, ph: new Map(), fort: new Map(), t: 0, // l : les mots connus ; ph : les photos de chaque mot, demandées à la Freebox quand on le cherche
+  l: null, ph: new Map(), fort: new Map(), plus: new Map(), ko: new Set(), t: 0, // l : les mots connus ; ph : les photos de chaque mot, demandées à la Freebox quand on le cherche
   lire() { if (!OB.l) { try { OB.l = JSON.parse(localStorage.getItem('objets')); } catch (e) { OB.l = null; } } return OB.l; },
   // rend « vrai » si quelque chose a changé
   async charger() {
@@ -26,11 +26,16 @@ const OB = {
     return r.filter((a) => !r.some((b) => b.w.length > a.w.length && a.w.every((x) => b.w.includes(x)))).filter((a, i, l) => l.findIndex((b) => b.mot === a.mot && b.w[0] === a.w[0]) === i);
   },
   // « fort » : pour une situation, combien de photos sont assez sûres sans autre mot pour les trier
-  async photos(mot) { let s = new Set(); try { const r = await api('GET', 'objets?mot=' + encodeURIComponent(mot)); s = new Set(r.ids); if (r.fort !== undefined) OB.fort.set(mot, new Set(r.ids.slice(0, r.fort))); } catch (e) { setTimeout(() => OB.ph.delete(mot), 5000); /* Freebox injoignable : redemandé plus tard */ } OB.ph.set(mot, s); },
+  async photos(mot) { let s = new Set(); try { const r = await api('GET', 'objets?mot=' + encodeURIComponent(mot)); s = new Set(r.ids); if (r.fort !== undefined) OB.fort.set(mot, new Set(r.ids.slice(0, r.fort))); OB.ko.delete(mot); } catch (e) { OB.ko.add(mot); setTimeout(() => OB.ph.delete(mot), 4000); /* Freebox injoignable : redemandé plus tard */ } OB.ph.set(mot, s); },
+  // les photos qui y ressemblent un peu : seulement quand un prénom ou un autre mot les trie déjà
+  async encore(mot) { let l = []; try { const r = await api('GET', 'objets?plus=1&mot=' + encodeURIComponent(mot)); l = r.plus || []; } catch (e) { /* tant pis : la recherche ordinaire suffit */ } OB.plus.set(mot, new Set(l)); },
+  // « dormir » est sûr, mais le visage n'a pas été reconnu : photos prises à moins de deux heures d'une photo de cette personne
+  memeMoment(siens, l) { const t = E.tri.filter((i) => siens.has(i.id) && i.t !== SD && i.dn !== 2).map((i) => i.t).reverse(); return l.filter((i) => { if (siens.has(i.id) || i.t === SD || i.dn === 2) return false; let a = 0, b = t.length; while (a < b) { const m = (a + b) >> 1; if (t[m] < i.t) a = m + 1; else b = m; } return Math.min(Math.abs((t[a] ?? Infinity) - i.t), Math.abs((t[a - 1] ?? -Infinity) - i.t)) <= 72e5; }); },
   // rang d'une photo parmi les situations cherchées, la plus ressemblante d'abord ; null si aucune situation n'est cherchée
-  ordre(choses) { const l = [...new Set(choses.filter((o) => o.s && OB.ph.get(o.mot)).map((o) => o.mot))].map((m) => new Map([...OB.ph.get(m)].map((id, k) => [id, k]))); return l.length ? (id) => l.reduce((t, m) => t + (m.has(id) ? m.get(id) : 0), 0) : null; },
+  ordre(choses) { const l = [...new Set(choses.filter((o) => o.s && OB.ph.get(o.mot)).map((o) => o.mot))].map((m) => new Map([...OB.ph.get(m), ...(OB.plus.get(m) || [])].map((id, k) => [id, k]))); return l.length ? (id) => l.reduce((t, m) => t + (m.has(id) ? m.get(id) : 0), 0) : null; },
   // pourquoi rien n'est trouvé : un mot que la Freebox ne connaît pas, ou des mots connus qui ne vont pas ensemble
-  pourquoi(mots, inconnus) {
+  pourquoi(mots, inconnus, choses = []) {
+    if (choses.some((o) => OB.ko.has(o.mot))) return ['La Freebox n\'a pas répondu', 'Nouvel essai dans un instant…'];
     const g = (l) => l.map((m) => '« ' + m + ' »').join(' et '); if (inconnus.length) return [inconnus.length > 1 ? 'Mots inconnus' : 'Mot inconnu', 'Je ne connais pas ' + g(inconnus) + '. Essaie un mot plus courant, comme fumer, danser, plage ou chien.'];
     const e = OB.lire()?.nuit, reste = e && e.total ? e.total - e.faits : 0; return ['Aucune photo trouvée', (mots.length > 1 ? 'Je connais ces mots, mais aucune photo ne réunit ' + g(mots) + '.' : 'Je connais ce mot, mais aucune photo n\'y ressemble assez.') + (reste > 200 ? ' La Freebox a encore ' + nb(reste) + ' photos à regarder.' : '')];
   },

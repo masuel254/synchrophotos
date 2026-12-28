@@ -2,7 +2,7 @@
 // On garde les deux fichiers, mais une seule s'affiche : la meilleure. L'autre porte « vd » (version de) : l'identifiant de la photo affichée.
 // Il faut tout à la fois : même nom, même seconde de prise de vue, mêmes proportions ET même image. Au moindre doute, les deux s'affichent.
 'use strict';
-const fs = require('fs'), path = require('path'), meta = require('./meta'), { lancer, reduire } = require('./image');
+const fs = require('fs'), path = require('path'), meta = require('./meta'), { lancer, reduire } = require('./image'), { CHAMPS } = require('./lieux');
 const C = 96;
 
 // l'image réduite à 96 x 96 points de couleur, droite et en couleurs ordinaires
@@ -62,7 +62,7 @@ class Versions {
     for (const a of this.mag.albums.values()) if (!a.z && a.ids.includes(cache.id)) { a.ids = [...new Set(a.ids.map((x) => (x === cache.id ? garde.id : x)))]; if (a.couv === cache.id) a.couv = garde.id; ch.add(a); }
     return [...ch];
   }
-  completer(g, c) { let ch = false; if ((g.la === undefined || (g.le && !c.le)) && c.la !== undefined) { ['la', 'lo', 'v', 'c', 'le'].forEach((k) => { if (c[k] !== undefined) g[k] = c[k]; else delete g[k]; }); ch = true; } if (!g.ds && c.ds) { g.ds = c.ds; ch = true; } if (c.f && !g.f) { g.f = 1; ch = true; } return ch; }
+  completer(g, c) { let ch = false; if ((g.la === undefined || (g.le && !c.le)) && c.la !== undefined) { CHAMPS.forEach((k) => { if (c[k] !== undefined) g[k] = c[k]; else delete g[k]; }); ch = true; } if (!g.ds && c.ds) { g.ds = c.ds; ch = true; } if (c.f && !g.f) { g.f = 1; ch = true; } return ch; }
   separer(i) { const l = this.autres(i); l.forEach((x) => { delete x.vd; x.sv = 1; }); this.de.delete(i.id); if (l.length) i.sv = 1; return l; }
 }
 module.exports = { Versions, empreinte, ecart, pareilles };

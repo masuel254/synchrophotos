@@ -28,7 +28,7 @@ test('fermé tant qu\'on n\'est pas connecté, puis code et mot de passe', async
 });
 test('JPEG : date, position, commune, original intact, doublon refusé', async () => {
   const f = photo('IMG_0001.JPG', 'red-blue', ['-DateTimeOriginal=2024:08:14 18:30:05', '-GPSLatitude=46.2', '-GPSLatitudeRef=N', '-GPSLongitude=1.4', '-GPSLongitudeRef=W']);
-  const r = await envoyer(f, 'IMG_0001.JPG'); A.equal(r.j.nouveau, true); const i = r.j.item; A.equal(new Date(i.t).toISOString(), '2024-08-14T18:30:05.000Z'); A.equal(i.v, 'Le Bois-Plage-en-Ré'); A.ok(Math.abs(i.lo + 1.4) < 1e-4);
+  const r = await envoyer(f, 'IMG_0001.JPG'); A.equal(r.j.nouveau, true); const i = r.j.item; A.equal(new Date(i.t).toISOString(), '2024-08-14T18:30:05.000Z'); A.deepEqual([i.v, i.vp], ['Île de Ré', 'Le Bois-Plage-en-Ré']); A.ok(Math.abs(i.lo + 1.4) < 1e-4);
   A.deepEqual(fs.readFileSync(path.join(RAC, 'Photos/2024/2024-08/IMG_0001.JPG')), fs.readFileSync(f)); A.ok((await envoyer(f, 'IMG_0001.JPG')).j.deja); A.equal((await envoyer(f, 'AUTRE.JPG')).j.nouveau, false);
   const o = await fetch(B + 'o/' + i.id, { headers: { cookie, range: 'bytes=0-9' } }); A.equal(o.status, 206); A.equal((await o.arrayBuffer()).byteLength, 10); A.equal((await fetch(B + 'o/' + i.id)).status, 401);
 });
@@ -610,6 +610,22 @@ test('objets : photos rangées sous des mots, visages d\'abord, reprise, liste d
   // coupée en pleine écriture, puis liste de mots plus récente : tout est refait à partir des nombres gardés
   fs.appendFileSync(path.join(o, 'vecteurs.bin'), 'abc'); fs.writeFileSync(path.join(o, 'mots.jsonl'), '{"id":"' + ids[0] + '","l":"vieux"}\n'); fs.writeFileSync(path.join(o, 'liste'), '0'); e = await tour(); A.equal(vus.length, 3); A.equal(e.faits, 3); A.equal(fs.statSync(path.join(o, 'vecteurs.bin')).size, 3 * FICHE); A.deepEqual((await s.ids('chien')).sort(), [ids[0], ids[2]]); items[0].x = 1; A.deepEqual(await s.ids('chien'), [ids[2]], 'à la corbeille');
   const t = fs.readFileSync(path.join(__dirname, '..', 'installer.sh'), 'utf8'); A.ok(t.includes("'s|serveur/visages.js|serveur/objets.js|'"));
+});
+test('vrai nom des lieux : île, région, village ; nom donné à la main gardé ; photos déjà là renommées sans bouger', async () => {
+  const L = require('../serveur/lieux'), I = require('../serveur/iles'), n = (la, lo) => { const r = L.chercher(la, lo) || {}; return [r.vp, r.v, r.vr, r.vc, r.c].map((x) => x || '').join('|'); };
+  A.equal(n(-23.105, -44.205), '|Ilha Grande|Rio de Janeiro|Angra dos Reis|BR'); A.equal(n(-23.007, -44.318), '|Angra dos Reis|Rio de Janeiro||BR'); A.equal(n(40.56, 8.315), '|Alghero|Sardaigne||IT'); A.equal(n(41.92, 8.74), '|Ajaccio|Corse||FR'); A.equal(n(36.461, 25.376), 'Oía|Santorin|Égée-Méridionale||GR'); A.equal(n(48.11, -1.68), '|Rennes|Bretagne||FR'); A.equal(L.chercher(45, -30), null); A.equal(L.chercher(NaN, 1), null);
+  A.equal(new Set(I.liste().map((x) => x.k)).size, I.liste().length); for (const s of fs.readFileSync(path.join(__dirname, '../serveur/iles.tsv'), 'utf8').split('\n').filter(Boolean)) { const [v, la, lo] = s.split('\t'); A.equal((I.chercher(+la, +lo) || {}).v, v, v); }
+  A.equal(L.villes('ilha grande')[0].g, 'île'); A.equal(L.villes('aleghero')[0].v, 'Alghero'); A.equal(L.villes('sardaigne')[0].v, 'Sardaigne'); A.deepEqual(L.villes('zzzzzzz'), []);
+  // OpenStreetMap : seul le nom part, une seule fois, et la réponse est nettoyée
+  const vu = [], rep = { ok: true, json: async () => ({ features: [{ geometry: { coordinates: [-44.2, -23.1] }, properties: { name: 'Praia Test', countrycode: 'BR', osm_key: 'natural', osm_value: 'beach', city: 'Angra dos Reis', state: 'Rio de Janeiro' } }, { geometry: { coordinates: [-44.2, -23.1] }, properties: { name: 'Praia Test', osm_key: 'highway' } }, { geometry: null, properties: { name: 'X' } }] }) }, faux = async (u) => { vu.push(u); return rep; };
+  A.deepEqual(await L.loin(' Praia  Test ', faux), [{ v: 'Praia Test', c: 'BR', la: -23.1, lo: -44.2, g: 'plage', ou: 'Angra dos Reis, Rio de Janeiro' }]); await L.loin('praia test', faux); A.deepEqual(vu, ['https://photon.komoot.io/api?limit=15&lang=fr&q=Praia%20Test']); await A.rejects(L.loin('autre lieu', async () => ({ ok: false, status: 503 })));
+  // photos rangées avec l'ancien nom
+  const { Magasin } = require('../serveur/magasin'), { Noms } = require('../serveur/noms'), Q = path.join(D, 'noms'); fs.mkdirSync(path.join(Q, '.synchro'), { recursive: true }); const mag = new Magasin(Q), T = Date.UTC(2024, 1, 1); let k = 0; const p = (x) => { const i = { id: String(++k).padStart(20, '0'), n: k + '.jpg', k: 'p', s: 1, t: T, m: 1, p: 'P/' + k, ...x }; mag.items.set(i.id, i); mag.ecrire([i]); return i; };
+  const a = p({ la: -23.105, lo: -44.205, v: 'Angra dos Reis', c: 'BR' }), b = p({ la: -23.105, lo: -44.205, v: 'Ma plage', c: 'BR', nv: 1 }), c = p({}), e = p({ la: 48.11, lo: -1.68, v: 'Rennes', c: 'FR', vr: 'Bretagne' }), r = e.r; const m = new Noms(mag, { occupe: () => false }); await m.tic(); A.ok(m.fini);
+  A.deepEqual([a.v, a.vr, a.vc, a.la, a.lo], ['Ilha Grande', 'Rio de Janeiro', 'Angra dos Reis', -23.105, -44.205]); A.equal(b.v, 'Ma plage'); A.equal(c.v, undefined); A.equal(e.r, r, 'rien à changer, rien d\'écrit'); A.ok(new Noms(mag, {}).fini);
+  mag.baptiser(a, ' Praia  Test '); A.deepEqual([a.v, a.vr, a.vc, a.nv, a.la], ['Praia Test', 'Rio de Janeiro', 'Angra dos Reis', 1, -23.105]); mag.baptiser(a, ''); A.deepEqual([a.v, a.nv], ['Ilha Grande', undefined]);
+  mag.lieu(c, -23.1, -44.2, 'Praia Test', { c: 'BR', pa: true }); A.deepEqual([c.v, c.c, c.nv, c.pa, c.la], ['Praia Test', 'BR', 1, 1, -23.1]); mag.lieu(c, 48.11, -1.68); A.deepEqual([c.v, c.nv, c.pa, c.vc], ['Rennes', undefined, undefined, undefined]);
+  A.equal((await fetch(B + 'api/villes?loin=1&q=praia')).status, 401);
 });
 test('lieu des photos WhatsApp : même image le même jour, sinon rien ; jamais par-dessus un lieu mis à la main', async () => {
   const { Magasin } = require('../serveur/magasin'), { Semblables } = require('../serveur/semblables'), { LieuxEstimes } = require('../serveur/lieux-estimes'), R = path.join(D, 'estimes'); fs.mkdirSync(path.join(R, '.synchro'), { recursive: true }); const mag = new Magasin(R), T = Date.UTC(2024, 6, 10, 15), J = 864e5, id = (n) => String(n).padStart(20, '0');

@@ -13,7 +13,7 @@ function mots() { // la liste des mots, prête à comparer
 }
 // Situations, objets et lieux en plus (situations.json) : fumer, danser, jacuzzi, valise… Rien n'est écrit d'avance sur les photos : à la recherche, les nombres gardés sont comparés au mot demandé.
 // Une situation se voit moins bien qu'une plage : on rend les photos de la plus ressemblante à la moins ressemblante, notées par rapport à toutes les autres de cette photothèque.
-let S = null; const FORT = 3.3, LARGE = 2.4; // « fort » : montré pour le mot seul ; « large » : utile avec un prénom, un lieu ou une année, qui trient déjà
+let S = null; const FORT = 3.3, LARGE = 2.4, PEUT = 1; // « fort » : montré pour le mot seul ; « large » : utile avec un prénom, un lieu ou une année, qui trient déjà
 function situations() {
   if (S) return S; const o = JSON.parse(fs.readFileSync(path.join(__dirname, 'situations.json'), 'utf8')), b = Buffer.from(o.w, 'base64'); return (S = { tous: o.mots, W: o.mots.map((_, i) => new Int8Array(b.buffer, b.byteOffset + i * DIM, DIM)) });
 }
@@ -93,23 +93,24 @@ class Objets {
     n.forEach((o) => { delete o.s; }); n.push(...situations().tous.map((m) => ({ m, s: 1 }))); this.memo = { t: Date.now(), l: n }; return n;
   }
   // les photos d'une situation, la plus ressemblante d'abord ; « fort » : combien sont assez sûres pour le mot seul. Une recherche à la fois, les dernières gardées en mémoire
-  proches(mot) {
+  // « plus » : aussi celles qui y ressemblent un peu, pour un prénom qui n'a sinon aucun résultat
+  proches(mot, plus) {
     const k = situations().tous.findIndex((m) => m[0] === mot); if (k < 0) return Promise.resolve(null); this.vus = this.vus || new Map();
     return (this.tour = (this.tour || Promise.resolve()).catch(() => {}).then(async () => {
       const f = path.join(this.mag.prive, TACHE.dossier, 'vecteurs.bin'); let h; try { h = await fs.promises.open(f, 'r'); } catch (e) { if (e.code === 'ENOENT') return { ids: [], fort: 0 }; throw e; }
       try {
-        const t = (await h.stat()).size, v = this.vus.get(mot); if (v && v.t === t) return this.rendre(v); const w = situations().W[k], b = Buffer.alloc(FICHE * 400), n = new Map();
+        const t = (await h.stat()).size, v = this.vus.get(mot); if (v && v.t === t) return this.rendre(v, plus); const w = situations().W[k], b = Buffer.alloc(FICHE * 400), n = new Map();
         for (let p = 0; ;) {
           let q = 0; while (q < b.length) { const { bytesRead } = await h.read(b, q, b.length - q, p + q); if (!bytesRead) break; q += bytesRead; } if (q < FICHE) break; p += q;
           for (let a = 0; a + FICHE <= q; a += FICHE) { let s = 0, l = 0; const d = new Int8Array(b.buffer, b.byteOffset + a + 24, DIM); for (let i = 0; i < DIM; i++) { const x = d[i]; s += x * w[i]; l += x * x; } n.set(b.toString('latin1', a, a + 20), s / (Math.sqrt(l) || 1)); }
           await new Promise((r) => setImmediate(r)); // l'appli répond entre deux paquets
         }
-        let m = 0, e = 0; for (const x of n.values()) m += x; m /= n.size || 1; for (const x of n.values()) e += (x - m) ** 2; e = Math.sqrt(e / (n.size || 1)) || 1; const l = []; for (const [id, x] of n) { const z = (x - m) / e; if (z >= LARGE) l.push([id, z]); } l.sort((x, y) => y[1] - x[1]);
-        this.vus.delete(mot); this.vus.set(mot, { t, l }); if (this.vus.size > 40) this.vus.delete(this.vus.keys().next().value); return this.rendre({ l });
+        let m = 0, e = 0; for (const x of n.values()) m += x; m /= n.size || 1; for (const x of n.values()) e += (x - m) ** 2; e = Math.sqrt(e / (n.size || 1)) || 1; const l = []; for (const [id, x] of n) { const z = (x - m) / e; if (z >= PEUT) l.push([id, z]); } l.sort((x, y) => y[1] - x[1]);
+        this.vus.delete(mot); this.vus.set(mot, { t, l }); if (this.vus.size > 15) this.vus.delete(this.vus.keys().next().value); return this.rendre({ l }, plus);
       } finally { await h.close(); }
     }));
   }
-  rendre({ l }) { const g = l.filter(([id]) => { const i = this.mag.items.get(id); return i && aRegarder(i); }); return { ids: g.map((x) => x[0]), fort: g.filter((x) => x[1] >= FORT).length }; }
+  rendre({ l }, plus) { const g = l.filter(([id]) => { const i = this.mag.items.get(id); return i && aRegarder(i); }); const r = { ids: g.filter((x) => x[1] >= LARGE).map((x) => x[0]), fort: g.filter((x) => x[1] >= FORT).length }; if (plus) r.plus = g.slice(r.ids.length).map((x) => x[0]); return r; }
   async ids(mot) { await this.lire(); const k = mots().noms.indexOf(mot); return k < 0 ? null : this.visibles().filter((x) => x[1].includes(String.fromCharCode(k))).map((x) => x[0].id); }
 }
 module.exports = { Objets, Regard, TACHE, mots, situations, etiquettes, petits, aRegarder, FICHE };

@@ -10,4 +10,4 @@ Photos et vidéos gardées sur le disque de la Freebox, avec une appli (PWA) pou
 
 **Ce dépôt est public** : aucune photo, adresse, clé ou donnée personnelle ici. L'adresse de la Freebox est gardée sur l'iPhone ; le mot de passe et les clés sont créés sur la Freebox.
 
-Données : lieux de GeoNames (CC BY 4.0), fonds de carte OpenStreetMap, Leaflet (BSD-2), police Figtree (OFL).
+Données : lieux de GeoNames (CC BY 4.0), contours des îles de GSHHG (Wessel et Smith, LGPL), recherche de lieux OpenStreetMap (ODbL) par Photon, fonds de carte OpenStreetMap, Leaflet (BSD-2), police Figtree (OFL).

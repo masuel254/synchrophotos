@@ -2,7 +2,7 @@
 // Il faut la même image, pas seulement la même scène. Plusieurs lieux possibles, ou un doute : rien n'est mis. Un lieu mis à la main n'est jamais remplacé,
 // un lieu estimé que l'on retire ne revient pas (ls: 1), et aucune photo n'est modifiée ni enlevée.
 'use strict';
-const fs = require('fs'), fsp = require('fs/promises'), path = require('path'), { SANS_DATE } = require('./meta'), { pareilles, grise } = require('./semblables');
+const fs = require('fs'), fsp = require('fs/promises'), path = require('path'), { SANS_DATE } = require('./meta'), { CHAMPS } = require('./lieux'), { pareilles, grise } = require('./semblables');
 const REGLE = 1, J = 864e5, AVANT = 7, PRES = 0.5, SEUIL = 0.95, dors = (n) => new Promise((r) => setTimeout(r, n)), jour = (i) => Math.floor(i.t / J);
 // copie reçue : son nom le dit, ou le modèle de l'appareil a disparu
 const recue = (i) => /-WA\d|whatsapp/i.test(i.n) || !i.ap;
@@ -42,7 +42,7 @@ class LieuxEstimes {
       for (const x of l) {
         while (this.occupe() && !this.fin) await dors(2000); if (this.fin) break; const t = Date.now(); for (const j of garde.keys()) if (j > jour(x.i) || j < jour(x.i) - AVANT) garde.delete(j);
         const r = await this.chercher(x, vig), i = this.mag.items.get(x.i.id);
-        if (r && i && saine(i) && i.la === undefined && !i.ls && r.la !== undefined && !r.x && !r.z) { this.mag.lieu(i, r.la, r.lo); if (r.v) { i.v = r.v; i.c = r.c; } i.le = 1; this.mag.ecrire([i]); places++; } else this.faits.set(x.i.id, x.c);
+        if (r && i && saine(i) && i.la === undefined && !i.ls && r.la !== undefined && !r.x && !r.z) { CHAMPS.forEach((k) => { if (r[k] !== undefined) i[k] = r[k]; }); i.le = 1; this.mag.ecrire([i]); places++; } else this.faits.set(x.i.id, x.c);
         if (++n % 200 === 0) await this.ecrire(); await dors(Math.min(2000, Date.now() - t)); // la moitié du temps au plus
       }
       for (const id of this.faits.keys()) { const i = this.mag.items.get(id); if (!i || i.z || i.la !== undefined) this.faits.delete(id); } if (n) await this.ecrire(); if (!this.fin) this.fond = places ? this.mag.fond : fond;
