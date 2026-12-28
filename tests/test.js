@@ -437,6 +437,9 @@ test('album partagé par un lien : seulement ses photos, sans renseignements cac
   await api('POST', 'partages', { album: al, arret: true }); A.equal((await voir('liste')).status, 404); A.equal((await voir('v/' + c)).status, 404); const n = await api('POST', 'partages', { album: al, jours: 7 }); A.notEqual(n.j.partage.jeton, r.j.partage.jeton);
   const { Partage } = require('../serveur/partage'), alb = { id: 'x', nom: 'X', ids: [] }, R = path.join(D, 'lienfini'); fs.mkdirSync(R, { recursive: true }); const p = new Partage({ prive: R, albums: new Map([['x', alb]]), items: new Map(), ecrire() {} }, { place() {} }), j = p.ouvrir(alb, 7).jeton; A.ok(p.album(j)); p.l[0].fin = Date.now() - 1; A.equal(p.album(j), null); A.equal(p.de('x'), null); // terminé à la date prévue
 });
+test('les fichiers de l\'appli se chargent ensemble : aucun nom déclaré deux fois', () => {
+  const d = path.join(__dirname, '../docs'), l = [...fs.readFileSync(path.join(d, 'index.html'), 'utf8').matchAll(/<script src="([a-z0-9]+\.js)/g)].map((m) => m[1]); A.ok(l.length > 10 && l.includes('app.js') && l.includes('reunir.js')); new (require('vm').Script)(l.map((f) => fs.readFileSync(path.join(d, f), 'utf8').replace(/^'use strict';$/m, '')).join('\n;\n'));
+});
 test('réunir deux albums : sans doublon, nom et couverture gardés, lien jamais élargi en silence, séparation à l\'identique', async () => {
   const l = Object.values((await liste()).i).filter((i) => !i.x && !i.vd).slice(0, 5).map((i) => i.id); A.equal(l.length, 5); const neuf = async (nom, ids) => (await api('POST', 'albums', { nom, ajouter: ids })).j.album, tous = async () => new Map((await api('GET', 'liste')).j.albums.map((a) => [a.id, a])), avant = (await liste()).l?.length;
   const a = await neuf('2031/06 - Fête Zoé', l.slice(0, 3)), b = await neuf('2031/06 - Fête de Zoé', l.slice(2)); await api('POST', 'albums/' + a.id, { couverture: l[1] }); await api('POST', 'albums/' + b.id, { couverture: l[4] });
