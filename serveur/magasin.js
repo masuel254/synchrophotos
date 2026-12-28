@@ -155,7 +155,7 @@ class Magasin {
   effacer(i) { // seulement depuis la corbeille ; on garde le nom et la date pour ne pas la renvoyer la nuit suivante
     if (!i.x || i.z) return;
     fs.rmSync(this.chemin(i), { force: true }); if (i.og) fs.rmSync(path.join(this.racine, i.og.p), { force: true }); ['s', 'm', ...[90, 180, 270].flatMap((r) => ['s-' + r, 'm-' + r, 'o-' + r])].forEach((t) => fs.rmSync(this.miniature(i.id, t), { force: true })); this.oublierRetouches(i.id); fs.rmSync(path.join(this.prive, 'apercus', i.id.slice(0, 2), i.id + '.jpg'), { force: true });
-    if (this.paquet) this.paquet.oublier(i.id); i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp', 'ro', 're', 'vl', 'va', 'og', 'h'].forEach((k) => delete i[k]);
+    if (this.paquet) this.paquet.oublier(i.id); i.z = 1; ['la', 'lo', 'v', 'c', 'ds', 'f', 'o', 'p', 'm', 'ap', 'vd', 'tn', 'sv', 'mp', 'ro', 're', 'vl', 'va', 'og', 'h', 'sb'].forEach((k) => delete i[k]);
   }
   // noms harmonisés ; l'ancien reste dans « av » pour pouvoir y revenir, et pour reconnaître l'album. « libre » : nom voulu tel quel. « mo » : nom d'avant le mois pris dans les photos
   harmoniser(un) {
