@@ -7,7 +7,7 @@ const L = 30, BORD = 3, dors = (n) => new Promise((r) => setTimeout(r, n));
 const REDRESSE = 'smoothing=45:optzoom=0:zoom=8:crop=keep:interpol=bilinear', MESURE = 'shakiness=8:accuracy=4:stepsize=12';
 
 class Stables {
-  // fichier(i) : l'original ; son(i) : le fichier dont on reprend le son ; libre() : null, ou ce qui passe avant
+  // occupe() : '' ou la raison d'attendre, montrée à l'écran. fichier(i) : l'original ; son(i) : le fichier dont on reprend le son 
   constructor(mag, { fichier, son, occupe, place, repos = 60e3 }) {
     Object.assign(this, { mag, fichier, son, occupe, place, repos }); this.dos = path.join(mag.prive, 'stables'); this.f = path.join(mag.prive, 'stables.json'); this.e = {}; this.actif = false; this.fin = false; this.p = null; this.cours = null;
     try { this.e = JSON.parse(fs.readFileSync(this.f, 'utf8')); } catch (e) { /* jamais demandé */ }
@@ -20,7 +20,7 @@ class Stables {
   demander(i) { const e = this.e[i.id]; if (!e || e.e === 'ko') { this.e[i.id] = { e: 'a', d: i.d || 0, t: Date.now() }; this.ecrire(); } this.tic(); return this.etat(i.id); }
   etat(id) {
     const e = this.e[id]; if (!e) return { etat: 'non' }; const n = this.total(e), r = { etat: e.e === 'a' && this.cours && this.cours.id === id ? 'cours' : e.e === 'a' ? 'attend' : e.e, dit: e.dit }; if (e.e !== 'a') return r;
-    let k = 0; while (k < n && fs.existsSync(this.morceau(id, k))) k++; r.pct = Math.min(99, Math.floor(k / n * 100)); const c = r.etat === 'cours' && this.cours; r.reste = c && c.n ? Math.round((Date.now() - c.t) / c.n * (n - k) / 1000) : null; return r;
+    let k = 0; while (k < n && fs.existsSync(this.morceau(id, k))) k++; r.pct = Math.min(99, Math.floor(k / n * 100)); r.faits = k; r.total = n; r.raison = (e.q > Date.now() ? 'une partie n\'a pas marché, nouvel essai dans une minute' : this.occupe()) || (r.etat === 'attend' && this.souci) || ''; const c = r.etat === 'cours' && this.cours; r.reste = c && c.n ? Math.round((Date.now() - c.t) / c.n * (n - k) / 1000) : null; return r;
   }
   total(e) { return Math.max(1, Math.ceil(e.d / L - 0.02)); }
   morceau(id, k) { return path.join(this.morceaux(id), String(k).padStart(4, '0') + '.ts'); }
@@ -30,7 +30,7 @@ class Stables {
   lancer(args, limite = 1800e3) {
     return new Promise((ok) => {
       const p = this.p = spawn('sh', ['-c', 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec nice -n 19 "$@"', 'sh', 'ffmpeg', '-nostdin', '-v', 'error', '-y', '-threads', '1', '-filter_threads', '1', ...args], { stdio: ['ignore', 'ignore', 'pipe'] }); let err = '', pause = false, reste = limite / 2000;
-      p.stderr.on('data', (b) => { if (err.length < 2000) err += b; }); const v = setInterval(() => { const o = this.occupe(); if (o !== pause) { pause = o; p.kill(o ? 'SIGSTOP' : 'SIGCONT'); } if (!pause && --reste < 0) p.kill('SIGKILL'); }, 2000); // une photo arrive, ou une vidéo se convertit : elle passe avant
+      p.stderr.on('data', (b) => { if (err.length < 2000) err += b; }); const v = setInterval(() => { const o = !!this.occupe(); if (o !== pause) { pause = o; p.kill(o ? 'SIGSTOP' : 'SIGCONT'); } if (!pause && --reste < 0) p.kill('SIGKILL'); }, 2000); // une photo arrive, ou une vidéo se convertit : elle passe avant
       const fini = (code) => { clearInterval(v); this.p = null; ok({ code, err }); }; p.on('error', () => fini(-1)); p.on('close', fini);
     });
   }
@@ -53,7 +53,7 @@ class Stables {
     } finally { fs.rmSync(t, { force: true }); }
   }
   async tic() {
-    if (this.actif || this.fin) return; this.actif = true;
+    if (this.actif || this.fin) return; this.actif = true; this.souci = '';
     try {
       for (const id of Object.keys(this.e)) { const i = this.mag.items.get(id); if (!i || i.z) this.oter(id); }
       while (!this.fin) {
@@ -61,7 +61,7 @@ class Stables {
         for (let k = 0; k < this.total(e) && r.code === 0 && !c.lache; k++) { if (fs.existsSync(this.morceau(id, k))) continue; r = await this.un(i, e, k); if (r.code === 0) { c.n++; e.n = 0; } } if (r.code === 0 && !c.lache) r = await this.assembler(i, e); this.cours = null; if (c.lache || this.fin || this.e[id] !== e) continue;
         if (r.code === 0) { this.e[id] = { e: 'fait' }; i.sb = 1; this.mag.ecrire([i], true); } else { console.error('Stabilisation :', id, r.code, String(r.err).slice(0, 300)); e.n = (e.n || 0) + 1; e.q = Date.now() + this.repos; if (e.n >= 3) { this.e[id] = { e: 'ko', dit: String(r.err || '').replace(/(^|[\s'"])\/[^\n:]*[/]/g, '$1').split('\n').filter(Boolean).slice(0, 1).join('').slice(0, 200) || 'code ' + r.code }; fs.rmSync(this.morceaux(id), { recursive: true, force: true }); } } this.ecrire();
       }
-    } catch (e) { console.error('Stabilisation :', e.message); } finally { this.actif = false; this.cours = null; }
+    } catch (e) { this.souci = String(e.message); console.error('Stabilisation :', e.message); } finally { this.actif = false; this.cours = null; if (!this.fin && this.attend()) setTimeout(() => this.tic(), 10e3).unref(); } // occupée : on repasse vite
   }
 }
 module.exports = { Stables };

@@ -41,7 +41,7 @@ const semb = new (require('./semblables').Semblables)(mag, { paquet, occupe: () 
 const lis = new (require('./lisibles').Lisibles)(mag, { place: (n) => place(n), occupe: () => sta.attend() || !!retenue() || minis.presse.size > 0 || minis.file.length > 0 }); setInterval(() => lis.tic(), +process.env.SP_LISIBLES || 60e3).unref(); lis.change = (i) => ctl.relire(i.id);
 const ape = new (require('./apercus').Apercus)(mag, { fichier: (i) => (i.vl ? lis.copie(i.id) : mag.chemin(i)), occupe: () => !!lis.cours || !!retenue() || minis.presse.size > 0 });
 // une stabilisation demandée passe avant les conversions de fond (qui reprendront où elles en étaient), mais après une vidéo que quelqu'un attend
-const sta = new (require('./stables').Stables)(mag, { fichier: (i) => mag.chemin(i), son: (i) => (i.vl ? lis.copie(i.id) : mag.chemin(i)), place: (n) => place(n), occupe: () => { const c = lis.cours; if (c && !c.presse) lis.lacher(); return !!c || !!retenue() || minis.presse.size > 0; } }); setInterval(() => sta.tic(), +process.env.SP_STABLES || 60e3).unref();
+const sta = new (require('./stables').Stables)(mag, { fichier: (i) => mag.chemin(i), son: (i) => (i.vl ? lis.copie(i.id) : mag.chemin(i)), place: (n) => place(n), occupe: () => { const c = lis.cours; if (c && !c.presse) lis.lacher(); return c ? 'la conversion d\'une autre vidéo se termine' : retenue() || (minis.presse.size > 0 ? 'des vignettes se préparent' : ''); } }); setInterval(() => sta.tic(), +process.env.SP_STABLES || 60e3).unref();
 imp.ancien = (nom) => { const a = mag.albumNomme(nom); return a && [...rep.albums.values()].includes(a.id) ? a : null; };
 
 // ---------- Réglages et mot de passe ----------
